@@ -10,7 +10,12 @@ use lanzaboote_tool::generation::GenlistEntry;
 pub fn read(genlist_path: impl AsRef<Path>) -> Result<Vec<GenlistEntry>> {
     use std::collections::BTreeSet;
 
-    let file = File::open(genlist_path.as_ref()).context("Failed to open generations list file")?;
+    let file = File::open(genlist_path.as_ref()).with_context(|| {
+        format!(
+            "Failed to open generations list file `{}`",
+            genlist_path.as_ref().display()
+        )
+    })?;
     let reader = BufReader::new(file);
 
     let mut entries = Vec::new();
