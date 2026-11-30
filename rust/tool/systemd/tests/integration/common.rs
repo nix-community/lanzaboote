@@ -324,3 +324,4 @@ pub fn image_path(esp: &TempDir, version: u64, toplevel: &Path) -> Result<PathBu
 fn systemd_stub_filename(architecture: &Architecture) -> PathBuf {
     format!("linux{}.efi.stub", architecture.efi_representation()).into()
 }
+
