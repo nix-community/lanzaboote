@@ -16,7 +16,7 @@ base32ct = { version = "0.3.0", features = ["alloc"] }
 clap = { version = "4.5.51", features = ["derive"] }
 indoc = "2.0.7"
 lanzaboote_tool = { path = "../shared" }
-nix = { version = "0.31.0", default-features = false, features = [ "fs" ] }
+nix = { version = "0.32.0", default-features = false, features = [ "fs" ] }
 regex = "1.12.2"
 stderrlog = "0.6.0"
 
