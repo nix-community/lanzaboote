@@ -7,7 +7,6 @@ This file is a JSONL file, where the [JSON schema](https://json-schema.org) of e
 ```json
    {
      "$schema": "https://json-schema.org/draft/2020-12/schema",
-     "$id": "https://lanzaboote.org/schemas/genlist-entry.json",
      "title": "GenlistEntry",
      "description": "A single entry of a generations list file. The generations list file is a JSONL file where each line describes a single generation.",
      "type": "object",

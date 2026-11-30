@@ -152,6 +152,8 @@ in
         The path of a genlist.json file.
         Each line is a JSON description of a boot entry.
         They are ordered from oldest to newest.
+        Note the genlist.json file must always exist since it is
+        checked by the activation precheck script.
       '';
     };
 

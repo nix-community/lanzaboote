@@ -26,9 +26,10 @@ pub fn read(genlist_path: impl AsRef<Path>) -> Result<Vec<GenlistEntry>> {
             anyhow::bail!("Genlist contains duplicate version: {}", entry.version);
         }
 
-        // Validate build_time is a valid Unix timestamp if present (same as in shared/src/generation.rs:107-108)
+        // Validate build_time is a non-negative, valid Unix timestamp if present (same as in shared/src/generation.rs)
         if let Some(build_time) = entry.build_time {
-            let _ = time::OffsetDateTime::from_unix_timestamp(build_time)
+            let ts = i64::try_from(build_time).context("Genlist entry build_time is too large")?;
+            let _ = time::OffsetDateTime::from_unix_timestamp(ts)
                 .context("Failed to parse the generation build time")?;
         }
 
