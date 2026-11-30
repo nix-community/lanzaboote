@@ -80,11 +80,12 @@ pub struct Generation {
 /// A single entry of a generations list file.
 /// The generations list file is a JSONL file where each line describes a single generation.
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct GenlistEntry {
     /// The generation index
     pub version: u64,
     /// The generation build time as a Unix timestamp
-    pub build_time: Option<i64>,
+    pub build_time: Option<u64>,
     /// The generation Nix outpath
     pub outpath: PathBuf,
     /// An arbitrary label added to the boot entry
@@ -105,10 +106,12 @@ impl Generation {
         let boot_json: BootJson = Self::read_boot_json(&bootspec_path, &entry.outpath)?;
 
         let build_time = entry.build_time
-            .map(|ts| time::OffsetDateTime::from_unix_timestamp(ts)
-                .context("Failed to parse the generation build time")
-                .map(|odt| odt.date())
-            )
+            .map(|ts| {
+                let ts = i64::try_from(ts).context("Generation build time is too large")?;
+                time::OffsetDateTime::from_unix_timestamp(ts)
+                    .context("Failed to parse the generation build time")
+                    .map(|odt| odt.date())
+            })
             .transpose()?;
 
         let mut generation = Self::parse_boot_json(entry.version, build_time, None, boot_json)?;

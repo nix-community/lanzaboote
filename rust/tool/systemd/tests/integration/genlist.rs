@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use tempfile::tempdir;
 
-use crate::common::read_genlist;
+use lzbt_systemd::genlist;
 
 #[test]
 fn test_read_genlist() -> Result<()> {
@@ -25,7 +25,7 @@ fn test_read_genlist() -> Result<()> {
     writeln!(file, "{{\"version\":3,\"outpath\":\"/nix/store/ghi789\"}}")?;
 
     // Read the genlist
-    let entries = read_genlist(&genlist_path)?;
+    let entries = genlist::read(&genlist_path)?;
 
     // Verify we got 3 entries
     assert_eq!(entries.len(), 3);
@@ -52,7 +52,7 @@ fn test_read_empty_genlist() -> Result<()> {
     File::create(&genlist_path)?;
 
     // Read the genlist
-    let entries = read_genlist(&genlist_path)?;
+    let entries = genlist::read(&genlist_path)?;
 
     // Verify we got 0 entries
     assert_eq!(entries.len(), 0);
@@ -70,8 +70,30 @@ fn test_read_invalid_genlist() -> Result<()> {
     writeln!(file, "{{\"invalid\": json")?;
 
     // Reading should fail
-    let result = read_genlist(&genlist_path);
+    let result = genlist::read(&genlist_path);
     assert!(result.is_err());
+
+    Ok(())
+}
+
+#[test]
+fn test_genlist_negative_build_time_returns_error() -> Result<()> {
+    let tmpdir = tempdir()?;
+    let genlist_path = tmpdir.path().join("genlist.json");
+
+    // Create a test genlist.json file with a negative build_time
+    let mut file = File::create(&genlist_path)?;
+    writeln!(
+        file,
+        "{{\"version\":1,\"build_time\":-1000,\"outpath\":\"/nix/store/first\"}}"
+    )?;
+
+    // Read the genlist - should fail because build_time is not a positive integer
+    let result = genlist::read(&genlist_path);
+    assert!(
+        result.is_err(),
+        "Should return error for negative build_time"
+    );
 
     Ok(())
 }
@@ -97,7 +119,7 @@ fn test_genlist_duplicate_versions_returns_error() -> Result<()> {
     )?;
 
     // Read the genlist - should fail because of duplicate version
-    let result = read_genlist(&genlist_path);
+    let result = genlist::read(&genlist_path);
     assert!(
         result.is_err(),
         "Should return error for duplicate versions"
@@ -124,7 +146,7 @@ fn test_genlist_with_optional_build_time() -> Result<()> {
     )?;
 
     // Read the genlist - should succeed with optional build_time
-    let entries = read_genlist(&genlist_path)?;
+    let entries = genlist::read(&genlist_path)?;
     assert_eq!(entries.len(), 3);
     assert_eq!(entries[0].build_time, Some(1000));
     assert_eq!(entries[1].build_time, None);
@@ -146,7 +168,7 @@ fn test_genlist_label_with_newline_returns_error() -> Result<()> {
     )?;
 
     // Read the genlist - should fail because label contains newline
-    let result = read_genlist(&genlist_path);
+    let result = genlist::read(&genlist_path);
     assert!(
         result.is_err(),
         "Should return error for label with newline"
@@ -176,7 +198,7 @@ fn test_genlist_ordered_by_version() -> Result<()> {
     )?;
 
     // Read the genlist
-    let entries = read_genlist(&genlist_path)?;
+    let entries = genlist::read(&genlist_path)?;
 
     // Verify the entries are in order from smallest to highest version
     assert_eq!(entries.len(), 3);
@@ -208,7 +230,7 @@ fn test_genlist_unordered_versions_returns_error() -> Result<()> {
     )?;
 
     // Read the genlist - should fail because entries are not ordered by version
-    let result = read_genlist(&genlist_path);
+    let result = genlist::read(&genlist_path);
     assert!(
         result.is_err(),
         "Should return error for unordered versions"

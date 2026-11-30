@@ -23,3 +23,4 @@
 - [Windows Dual-Boot & Bitlocker](explanation/windows-dual-boot-bitlocker.md)
 - [Troubleshooting](explanation/troubleshooting.md)
 - [Measured Boot](explanation/measured-boot.md)
+- [Genlist mode](explanation/genlist-json.md)
