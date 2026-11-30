@@ -12,6 +12,6 @@
     { nodes, ... }:
     (import ./common/image-helper.nix { inherit (nodes) machine; })
     + ''
-      machine.succeed("bootctl status | grep -q 'initial'")
+      machine.succeed("bootctl list --json=short | jq -e '.[] | select(.title | test("initial"))")
     '';
 }
