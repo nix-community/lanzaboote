@@ -872,7 +872,7 @@ pub fn collect_generations_from_genlist(
             .iter()
             .find(|entry| entry.outpath == booted_entry.outpath)
             .is_none()
-        && entries_to_process.len() > 0
+        && !entries_to_process.is_empty()
     {
         entries_to_process[0] = booted_entry
     }
