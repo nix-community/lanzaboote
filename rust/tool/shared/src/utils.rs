@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 use std::fs;
-use std::io::Write;
+use std::io::{self, Read, Write};
 use std::iter::repeat_with;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -71,7 +71,47 @@ type Hash = sha2::digest::Output<Sha256>;
 
 /// Compute the SHA 256 hash of a file.
 pub fn file_hash(file: &Path) -> Result<Hash> {
-    Ok(Sha256::digest(fs::read(file).with_context(|| {
-        format!("Failed to read file to hash: {file:?}")
-    })?))
+    let context = || format!("Failed to read file to hash: {file:?}");
+    let mut input = fs::File::open(file).with_context(context)?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let count = match input.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error).with_context(context),
+        };
+        hash.update(&buffer[..count]);
+    }
+    Ok(hash.finalize())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hashes_content_across_multiple_buffers_and_partial_tail() {
+        let content: Vec<u8> = (0..3 * 64 * 1024 + 17).map(|i| (i % 251) as u8).collect();
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(&content).unwrap();
+        assert_eq!(file_hash(file.path()).unwrap(), Sha256::digest(&content));
+    }
+
+    #[test]
+    fn retains_context_for_open_and_read_failures() {
+        let directory = tempfile::tempdir().unwrap();
+        for path in [
+            directory.path().join("missing"),
+            directory.path().to_path_buf(),
+        ] {
+            let error = file_hash(&path).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!("Failed to read file to hash: {path:?}")
+            );
+            assert!(error.source().is_some());
+        }
+    }
 }

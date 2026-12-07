@@ -7,6 +7,8 @@
 - The Measured Boot integration now supports locking against PCR4 throughout
   consecutive bootloader updates without rebooting, improving the handling
   added in `1.2.0`.
+- `lzbt` no longer reads a whole kernel or initrd into memory to hash it; files
+  are hashed in 64 KiB chunks.
 
 ## 1.2.0
 
