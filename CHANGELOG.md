@@ -8,6 +8,14 @@
   consecutive bootloader updates without rebooting, improving the handling
   added in `1.2.0`.
 
+### Fixed
+
+- `lzbt` verifies the signature of a freshly signed image before moving it over
+  the installed one, and removes the temporary file if signing fails.
+  Previously, a signing tool that exited successfully without writing its
+  output completely (for example `sbsign` on a full ESP) left a truncated image
+  in place of the working one.
+
 ## 1.2.0
 
 ### Changed

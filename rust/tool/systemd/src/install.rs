@@ -5,7 +5,7 @@ use std::os::unix::prelude::{OsStrExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::string::ToString;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use base32ct::{Base32Unpadded, Encoding};
 use nix::unistd::syncfs;
 use regex::Regex;
@@ -700,13 +700,39 @@ fn install_signed(signer: &impl Signer, from: &Path, to: &Path) -> Result<()> {
     log::debug!("Signing and installing {to:?}...");
     let to_tmp = to.with_extension(".tmp");
     ensure_parent_dir(&to_tmp);
-    signer
+    let result = signer
         .sign_and_copy(from, &to_tmp)
-        .with_context(|| format!("Failed to copy and sign file from {from:?} to {to:?}"))?;
-    fs::rename(&to_tmp, to).with_context(|| {
-        format!("Failed to move temporary file {to_tmp:?} to final location {to:?}")
-    })?;
-    Ok(())
+        .with_context(|| format!("Failed to copy and sign file from {from:?} to {to:?}"))
+        .and_then(|()| check_signed_file(signer, &to_tmp))
+        .and_then(|()| {
+            fs::rename(&to_tmp, to).with_context(|| {
+                format!("Failed to move temporary file {to_tmp:?} to final location {to:?}")
+            })
+        });
+    if result.is_err() {
+        // Do not leave a partial image taking up space on the ESP.
+        fs::remove_file(&to_tmp).ok();
+    }
+    result
+}
+
+/// Check that a freshly signed file verifies, and sync it to disk.
+fn check_signed_file(signer: &impl Signer, to: &Path) -> Result<()> {
+    // A signer may report success even when its output could not be written
+    // completely: sbsign 0.9.5 ignores the result of writing its output and
+    // exits 0. Never publish an image that does not verify.
+    if !signer
+        .verify_path(to)
+        .with_context(|| format!("Failed to verify signed file {to:?}"))?
+    {
+        bail!(
+            "Signed file {to:?} does not verify; the signer probably could not write it completely (is the ESP full?)"
+        );
+    }
+    File::open(to)
+        .with_context(|| format!("Failed to open signed file {to:?}"))?
+        .sync_all()
+        .with_context(|| format!("Failed to sync signed file {to:?}"))
 }
 
 /// Install an arbitrary file.
@@ -788,5 +814,92 @@ fn set_permission_bits(path: &Path, permission_bits: u32) -> Result<()> {
 fn ensure_parent_dir(path: &Path) {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lanzaboote_tool::pe::StubParameters;
+    use lanzaboote_tool::signature::LocalKeyPair;
+
+    fn test_signer() -> LocalKeyPair {
+        LocalKeyPair::new(
+            Path::new("tests/fixtures/uefi-keys/db.pem"),
+            Path::new("tests/fixtures/uefi-keys/db.key"),
+        )
+    }
+
+    fn systemd_boot_image() -> Result<PathBuf> {
+        let systemd = PathBuf::from(
+            std::env::var("TEST_SYSTEMD")
+                .context("TEST_SYSTEMD has to point to a systemd installation")?,
+        );
+        let architecture =
+            Architecture::from_nixos_system(&format!("{}-linux", std::env::consts::ARCH))?;
+        Ok(systemd
+            .join("lib/systemd/boot/efi")
+            .join(architecture.systemd_filename()))
+    }
+
+    #[test]
+    fn truncated_signed_image_is_not_published() -> Result<()> {
+        let signer = test_signer();
+        let failing = TruncatingSigner(test_signer());
+        let source = systemd_boot_image()?;
+        for existing in [false, true] {
+            let directory = tempfile::tempdir()?;
+            let destination = directory.path().join("boot.efi");
+            let to_tmp = destination.with_extension(".tmp");
+            let previous = if existing {
+                install_signed(&signer, &source, &destination)?;
+                assert!(signer.verify_path(&destination)?);
+                Some(fs::read(&destination)?)
+            } else {
+                None
+            };
+
+            assert!(install_signed(&failing, &source, &destination).is_err());
+            assert!(!to_tmp.exists());
+            if let Some(previous) = previous {
+                assert_eq!(fs::read(&destination)?, previous);
+                assert!(signer.verify_path(&destination)?);
+            } else {
+                assert!(!destination.exists());
+            }
+        }
+        Ok(())
+    }
+
+    /// A signer whose `sign_and_copy` reports success but leaves a truncated image behind.
+    struct TruncatingSigner(LocalKeyPair);
+
+    impl Signer for TruncatingSigner {
+        fn sign_store_path(&self, store_path: &Path) -> Result<Vec<u8>> {
+            self.0.sign_store_path(store_path)
+        }
+
+        fn build_and_sign_stub(&self, stub: &StubParameters) -> Result<Vec<u8>> {
+            self.0.build_and_sign_stub(stub)
+        }
+
+        fn get_public_key(&self) -> Result<Vec<u8>> {
+            self.0.get_public_key()
+        }
+
+        fn sign_and_copy(&self, from: &Path, to: &Path) -> Result<()> {
+            self.0.sign_and_copy(from, to)?;
+            let file = fs::OpenOptions::new().write(true).open(to)?;
+            file.set_len(file.metadata()?.len() / 2)?;
+            Ok(())
+        }
+
+        fn verify(&self, pe_binary: &[u8]) -> Result<bool> {
+            self.0.verify(pe_binary)
+        }
+
+        fn verify_path(&self, from: &Path) -> Result<bool> {
+            self.0.verify_path(from)
+        }
     }
 }
