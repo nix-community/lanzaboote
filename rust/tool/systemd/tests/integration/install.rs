@@ -7,6 +7,32 @@ use crate::common::{
     verify_signature,
 };
 
+#[test]
+fn same_generation_has_the_same_measurement_on_each_esp() -> Result<()> {
+    let tmpdir = tempdir()?;
+    let profiles = tempdir()?;
+    let toplevel = common::setup_toplevel(tmpdir.path())?;
+    let generation = setup_generation_link_from_toplevel(&toplevel, profiles.path(), 1)?;
+
+    let install = |epoch| -> Result<_> {
+        let esp = tempdir()?;
+        let output = common::Lanzaboote::new()
+            .source_date_epoch(epoch)
+            .install(esp.path(), [&generation])?;
+        assert!(output.status.success());
+
+        let image = common::image_path(&esp, 1, &toplevel)?;
+        assert!(verify_signature(&image)?);
+        // The signatures can differ even when the measured bytes match.
+        remove_signature(&image)?;
+        assert!(!verify_signature(&image)?);
+        Ok(hash_file(&image))
+    };
+
+    assert_eq!(install(1234)?, install(5678)?);
+    Ok(())
+}
+
 /// Install two generations that point at the same toplevel.
 /// This should install two lanzaboote images and one kernel and one initrd.
 #[test]

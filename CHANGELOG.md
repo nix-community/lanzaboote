@@ -8,6 +8,12 @@
   consecutive bootloader updates without rebooting, improving the handling
   added in `1.2.0`.
 
+### Fixed
+
+- Installing the same generation on multiple ESPs now produces the same
+  PCR 4 measurement when the only difference was the PE timestamp
+  ([#649](https://github.com/nix-community/lanzaboote/issues/649)).
+
 ## 1.2.0
 
 ### Changed
