@@ -1,3 +1,5 @@
+{ lib, ... }:
+
 {
   name = "lanzaboote-measured-boot";
 
@@ -23,6 +25,7 @@
       boot.lanzaboote = {
         allowUnsigned = true;
         configurationLimit = 4;
+        extraEfiSysMountPoints = [ "/boot2" ];
         measuredBoot = {
           enable = true;
           pcrs = [
@@ -77,6 +80,11 @@
       };
 
       fileSystems = {
+        # Recreated empty on reboot to test the make-policy service separately.
+        "/boot2" = {
+          device = "tmpfs";
+          fsType = "tmpfs";
+        };
         "/encrypted" = {
           device = "/dev/mapper/encrypted";
           fsType = config.systemd.repart.partitions."encrypted".Format;
@@ -90,11 +98,16 @@
 
       specialisation."new-generation".configuration = {
         environment.systemPackages = [ pkgs.efibootmgr ];
+        boot.lanzaboote.measuredBoot.strict = lib.versionAtLeast config.systemd.package.version "262";
       };
     };
 
   testScript =
     { nodes, ... }:
+    let
+      generation = nodes.machine.specialisation."new-generation".configuration;
+      strictCommand = lib.last generation.systemd.services.systemd-pcrlock-make-policy.serviceConfig.ExecStart;
+    in
     (import ./common/image-helper.nix { inherit (nodes) machine; })
     + (import ./common/efivariables-helper.nix)
     + ''
@@ -154,6 +167,11 @@
         with subtest("Slot 1 is populated with pcrlock policy"):
           t.assertTrue(metadata.get("tokens").get("1").get("tpm2_pcrlock"))
 
+      with subtest("The install hook copies the current boot credential"):
+        machine.succeed("rm /boot2/loader/credentials/pcrlock.*.cred")
+        machine.succeed("${nodes.machine.boot.loader.external.installHook}")
+        machine.succeed("cmp /boot/loader/credentials/pcrlock.*.cred /boot2/loader/credentials/pcrlock.*.cred")
+
       with subtest("systemd-pcrlock log works"):
         print(machine.succeed("/run/current-system/systemd/lib/systemd/systemd-pcrlock log"))
 
@@ -173,5 +191,25 @@
         t.assertIn(3, pcrs)
         t.assertIn(4, pcrs)
         t.assertIn(7, pcrs)
+
+      with subtest("The boot service restores the missing boot credential"):
+        machine.succeed("cmp /boot/loader/credentials/pcrlock.*.cred /boot2/loader/credentials/pcrlock.*.cred")
+
+      if ${if generation.boot.lanzaboote.measuredBoot.strict then "True" else "False"}:
+        with subtest("Strict mode refuses to drop PCR 4"):
+          machine.succeed("${strictCommand}")
+          before = machine.succeed("cat /var/lib/systemd/pcrlock.json")
+          measurements = "/var/lib/pcrlock.d/635-lanzaboote.pcrlock.d"
+          machine.succeed(f"mount -t tmpfs tmpfs {measurements}")
+          try:
+            machine.fail("${strictCommand}")
+            t.assertEqual(before, machine.succeed("cat /var/lib/systemd/pcrlock.json"))
+          finally:
+            machine.succeed(f"umount {measurements}")
+
+      with subtest("An unmounted extra ESP stops installation before writing files"):
+        machine.succeed("umount /boot2")
+        machine.fail("${nodes.machine.boot.loader.external.installHook}")
+        machine.succeed("test ! -e /boot2/EFI")
     '';
 }

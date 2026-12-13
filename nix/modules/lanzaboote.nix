@@ -49,6 +49,8 @@ let
 
   installHook = pkgs.writeShellScriptBin "lzbt" (
     ''
+      ${lib.optionalString mirrorPolicy "set -e"}
+      ${checkEsps}
       ${lib.concatStringsSep "\n" (map mkInstallCommand efiSysMountPoints)}
     ''
     + lib.optionalString cfg.measuredBoot.enable ''
@@ -80,7 +82,78 @@ let
     )}
   '';
 
-  makePolicyCommand = lib.escapeShellArgs (
+  mirrorPolicy = cfg.measuredBoot.enable && cfg.extraEfiSysMountPoints != [ ];
+
+  # Check before installing any generation or changing the policy in the TPM.
+  checkEsps = lib.optionalString mirrorPolicy ''
+    for esp in ${lib.escapeShellArgs efiSysMountPoints}; do
+      if ! ${pkgs.util-linux}/bin/mountpoint -q -- "$esp"; then
+        echo "Expected a mounted ESP at $esp" >&2
+        exit 1
+      fi
+    done
+    boot=$(${config.systemd.package}/bin/bootctl --print-boot-path)
+    if [[ ! "$boot" -ef ${lib.escapeShellArg espMountPoint} ]]; then
+      echo "Expected systemd to write the boot policy to the primary ESP" >&2
+      exit 1
+    fi
+  '';
+
+  # systemd-pcrlock writes a single boot credential. A successful make-policy
+  # does not guarantee that it was written, particularly on a no-op update.
+  makePolicyCommand =
+    if !mirrorPolicy then
+      makePolicy
+    else
+      pkgs.writeShellScript "lzbt-make-policy" ''
+        set -euo pipefail
+        export PATH=${
+          lib.makeBinPath [
+            pkgs.coreutils
+            pkgs.diffutils
+            config.systemd.package
+          ]
+        }
+        ${checkEsps}
+        ${makePolicy}
+
+        # Other installations can share the ESP. Only copy our current policy.
+        credential=
+        for file in "$boot"/loader/credentials/pcrlock.*.cred; do
+          [[ -f "$file" ]] || continue
+          name=''${file##*/}
+          name=''${name%.cred}
+          if systemd-creds decrypt --allow-null --name="''${name,,}" --newline=yes "$file" - |
+              cmp -s - ${lib.escapeShellArg (toString cfg.measuredBoot.pcrlockPolicy)}; then
+            if [[ -n "$credential" ]]; then
+              echo "Multiple boot credentials match the current pcrlock policy" >&2
+              exit 1
+            fi
+            credential=$file
+          fi
+        done
+        if [[ -z "$credential" ]]; then
+          echo "No boot credential matches the current pcrlock policy" >&2
+          exit 1
+        fi
+
+        extraEsps=(${lib.escapeShellArgs cfg.extraEfiSysMountPoints})
+        for esp in "''${extraEsps[@]}"; do
+          dir="$esp/loader/credentials"
+          dest="$dir/''${credential##*/}"
+          cmp -s "$credential" "$dest" && continue
+          mkdir -p "$dir"
+          tmp=$(mktemp "$dir/.pcrlock.XXXXXXXX")
+          trap 'rm -f "$tmp"' EXIT
+          cp "$credential" "$tmp"
+          cmp "$credential" "$tmp"
+          mv -fT "$tmp" "$dest"
+          trap - EXIT
+          sync -f "$dir"
+        done
+      '';
+
+  makePolicy = lib.escapeShellArgs (
     [
       "${config.systemd.package}/lib/systemd/systemd-pcrlock"
       "make-policy"
@@ -89,6 +162,7 @@ let
       "--policy=${cfg.measuredBoot.pcrlockPolicy}"
       "--location=770"
     ]
+    ++ lib.optional cfg.measuredBoot.strict "--strict=yes"
     ++ lib.map (pcr: "--pcr=${toString pcr}") cfg.measuredBoot.pcrs
   );
 in
@@ -262,6 +336,11 @@ in
       type = lib.types.listOf lib.types.str;
       description = ''
         List of EFI system partition mount points to install the bootloader to (additionally to boot.loader.efi.efiSysMountPoint).
+
+        With Measured Boot, all ESPs must be mounted and the primary ESP must
+        be the boot partition selected by systemd. The install hook and boot
+        service copy the current pcrlock credential to each extra ESP. If a
+        copy fails, restore the mounts and rerun the hook before rebooting.
       '';
       default = [ ];
     };
@@ -319,6 +398,16 @@ in
 
     measuredBoot = {
       enable = lib.mkEnableOption "Measured Boot";
+
+      strict = lib.mkEnableOption "" // {
+        description = ''
+          Require systemd-pcrlock to include every requested PCR in the policy.
+          If any PCR cannot be predicted, policy creation fails. Requires systemd 262
+          or newer. When bootstrapping Measured Boot, first reboot into a measured
+          generation and verify that all requested PCRs are present before enabling
+          this option.
+        '';
+      };
 
       pcrs = lib.mkOption {
         type = lib.types.listOf (
@@ -442,6 +531,12 @@ in
         '';
       }
       {
+        assertion =
+          cfg.measuredBoot.enable && cfg.measuredBoot.strict
+          -> lib.versionAtLeast config.systemd.package.version "262";
+        message = "boot.lanzaboote.measuredBoot.strict requires systemd 262 or newer.";
+      }
+      {
         assertion = cfg.measuredBoot.enable -> (configurationLimit > 0 && configurationLimit <= 4);
         message = ''
           If Measured Boot is enabled, you cannot store more than 4 generations on the ESP.
@@ -514,10 +609,11 @@ in
       # Otherwise, systemd-pcrlock will not be able to write the boot loader
       # credential to the ESP if you're not using an automounted ESP.
       after = [ "local-fs.target" ];
+      unitConfig.RequiresMountsFor = lib.mkIf mirrorPolicy efiSysMountPoints;
 
       serviceConfig.ExecStart = [
         "" # unset previous value
-        makePolicyCommand
+        (toString makePolicyCommand)
       ];
     };
     systemd.targets.sysinit = lib.mkIf cfg.measuredBoot.enable {

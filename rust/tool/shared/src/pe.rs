@@ -141,7 +141,9 @@ fn wrap_in_pe(stub: &Path, sections: Vec<Section>, output: &Path) -> Result<()> 
         .iter()
         .for_each(|a| args.push(a.into()));
 
+    // The COFF timestamp is measured into PCR 4. All ESPs share one measurement per generation.
     let status = Command::new("objcopy")
+        .env("SOURCE_DATE_EPOCH", "1")
         .args(&args)
         .status()
         .context("Failed to run objcopy. Most likely, the binary is not on PATH.")?;

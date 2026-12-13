@@ -165,6 +165,7 @@ fn random_string(length: usize) -> String {
 pub struct Lanzaboote {
     config_limit: u64,
     protected_system: Option<PathBuf>,
+    source_date_epoch: Option<u64>,
 }
 
 impl Lanzaboote {
@@ -172,6 +173,7 @@ impl Lanzaboote {
         Self {
             config_limit: 0,
             protected_system: None,
+            source_date_epoch: None,
         }
     }
 
@@ -182,6 +184,11 @@ impl Lanzaboote {
 
     pub fn protected_system(&mut self, booted_system: PathBuf) -> &mut Self {
         self.protected_system = Some(booted_system);
+        self
+    }
+
+    pub fn source_date_epoch(&mut self, epoch: u64) -> &mut Self {
+        self.source_date_epoch = Some(epoch);
         self
     }
 
@@ -224,6 +231,10 @@ impl Lanzaboote {
 
         if let Some(ref protected_system) = self.protected_system {
             cmd.arg("--protected-system").arg(protected_system);
+        }
+
+        if let Some(epoch) = self.source_date_epoch {
+            cmd.env("SOURCE_DATE_EPOCH", epoch.to_string());
         }
 
         let output = cmd.arg(esp_mountpoint).args(generation_links).output()?;
