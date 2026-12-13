@@ -1,3 +1,5 @@
+{ lib, ... }:
+
 {
   name = "lanzaboote-measured-boot";
 
@@ -96,11 +98,16 @@
 
       specialisation."new-generation".configuration = {
         environment.systemPackages = [ pkgs.efibootmgr ];
+        boot.lanzaboote.measuredBoot.strict = lib.versionAtLeast config.systemd.package.version "262";
       };
     };
 
   testScript =
     { nodes, ... }:
+    let
+      generation = nodes.machine.specialisation."new-generation".configuration;
+      strictCommand = lib.last generation.systemd.services.systemd-pcrlock-make-policy.serviceConfig.ExecStart;
+    in
     (import ./common/image-helper.nix { inherit (nodes) machine; })
     + (import ./common/efivariables-helper.nix)
     + ''
@@ -187,6 +194,18 @@
 
       with subtest("The boot service restores the missing boot credential"):
         machine.succeed("cmp /boot/loader/credentials/pcrlock.*.cred /boot2/loader/credentials/pcrlock.*.cred")
+
+      if ${if generation.boot.lanzaboote.measuredBoot.strict then "True" else "False"}:
+        with subtest("Strict mode refuses to drop PCR 4"):
+          machine.succeed("${strictCommand}")
+          before = machine.succeed("cat /var/lib/systemd/pcrlock.json")
+          measurements = "/var/lib/pcrlock.d/635-lanzaboote.pcrlock.d"
+          machine.succeed(f"mount -t tmpfs tmpfs {measurements}")
+          try:
+            machine.fail("${strictCommand}")
+            t.assertEqual(before, machine.succeed("cat /var/lib/systemd/pcrlock.json"))
+          finally:
+            machine.succeed(f"umount {measurements}")
 
       with subtest("An unmounted extra ESP stops installation before writing files"):
         machine.succeed("umount /boot2")

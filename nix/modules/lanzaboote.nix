@@ -162,6 +162,7 @@ let
       "--policy=${cfg.measuredBoot.pcrlockPolicy}"
       "--location=770"
     ]
+    ++ lib.optional cfg.measuredBoot.strict "--strict=yes"
     ++ lib.map (pcr: "--pcr=${toString pcr}") cfg.measuredBoot.pcrs
   );
 in
@@ -398,6 +399,16 @@ in
     measuredBoot = {
       enable = lib.mkEnableOption "Measured Boot";
 
+      strict = lib.mkEnableOption "" // {
+        description = ''
+          Require systemd-pcrlock to include every requested PCR in the policy.
+          If any PCR cannot be predicted, policy creation fails. Requires systemd 262
+          or newer. When bootstrapping Measured Boot, first reboot into a measured
+          generation and verify that all requested PCRs are present before enabling
+          this option.
+        '';
+      };
+
       pcrs = lib.mkOption {
         type = lib.types.listOf (
           lib.types.enum [
@@ -518,6 +529,12 @@ in
             1. Include the Microsoft keys via autoEnrollKeys.includeMicrosoftKeys
             2. Accept the risk via autoEnrollKeys.allowBrickingMyMachine
         '';
+      }
+      {
+        assertion =
+          cfg.measuredBoot.enable && cfg.measuredBoot.strict
+          -> lib.versionAtLeast config.systemd.package.version "262";
+        message = "boot.lanzaboote.measuredBoot.strict requires systemd 262 or newer.";
       }
       {
         assertion = cfg.measuredBoot.enable -> (configurationLimit > 0 && configurationLimit <= 4);

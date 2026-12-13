@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- On systemd 262 or newer, `boot.lanzaboote.measuredBoot.strict` can require
+  every requested PCR to be included in the policy. It defaults to `false`
+  so the first boot can complete before all measurements are available.
+
 ### Changed
 
 - The Measured Boot integration now supports locking against PCR4 throughout
