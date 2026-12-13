@@ -7,6 +7,10 @@
 - The Measured Boot integration now supports locking against PCR4 throughout
   consecutive bootloader updates without rebooting, improving the handling
   added in `1.2.0`.
+- With Measured Boot and multiple ESPs, the install hook and boot service
+  now copy the current pcrlock credential to each extra ESP. All configured
+  ESPs must be mounted, and systemd must use the primary ESP as the boot
+  partition when creating the policy.
 
 ### Fixed
 
