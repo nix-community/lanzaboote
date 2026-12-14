@@ -1,4 +1,4 @@
-{
+{ pkgs, ... }: {
 
   name = "lanzaboote-genlist";
 
@@ -12,6 +12,6 @@
     { nodes, ... }:
     (import ./common/image-helper.nix { inherit (nodes) machine; })
     + ''
-      machine.succeed("bootctl list --json=short | jq -e '.[] | select(.title | test("initial"))")
+      machine.succeed("bootctl list --json=short | ${pkgs.jq}/bin/jq -e '.[] | select(.title | test(\"initial\"))'")
     '';
 }
