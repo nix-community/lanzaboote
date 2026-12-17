@@ -10,7 +10,6 @@ To remove all TPM2 slots from your LUKS2 volume:
 
 ```sh
 systemd-cryptenroll \
-  --tpm2-device=auto \
   --wipe-slot=tpm2 \
   /dev/sdX
 ```
