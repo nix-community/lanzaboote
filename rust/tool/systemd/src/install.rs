@@ -257,8 +257,13 @@ impl<S: Signer> Installer<S> {
     fn install_generation(&mut self, generation: &Generation) -> Result<()> {
         log::debug!("Installing generation {}", generation.version_tag());
 
+        let measurement = self
+            .pcrlock_paths
+            .as_ref()
+            .map(|paths| paths.lanzaboote_measurement(generation.version_tag()));
+
         // If the generation is already properly installed, don't overwrite it.
-        if self.register_installed_generation(generation)? {
+        if self.register_installed_generation(generation, measurement.as_ref())? {
             return Ok(());
         }
 
@@ -335,9 +340,7 @@ impl<S: Signer> Installer<S> {
         let lanzaboote_image_path = lanzaboote_image(&tempdir, &parameters)
             .context("Failed to build and sign lanzaboote stub image.")?;
 
-        if let Some(pcrlock_paths) = &self.pcrlock_paths {
-            let lanzaboote_image_pcrlock =
-                pcrlock_paths.lanzaboote_measurement(generation.version_tag());
+        if let Some(lanzaboote_image_pcrlock) = measurement {
             lock_pe(&lanzaboote_image_path, &lanzaboote_image_pcrlock)
                 .context("Failed to lock Lanzaboote image with systemd-pcrlock")?;
             self.gc_roots.extend([&lanzaboote_image_pcrlock]);
@@ -358,7 +361,11 @@ impl<S: Signer> Installer<S> {
     ///
     /// The bool indicates whether the generation was properly installed,
     /// if this function returns Ok(false) the generation should be (re-)installed.
-    fn register_installed_generation(&mut self, generation: &Generation) -> Result<bool> {
+    fn register_installed_generation(
+        &mut self,
+        generation: &Generation,
+        measurement: Option<&PathBuf>,
+    ) -> Result<bool> {
         // A boot loader entry file name may contain a plus (+) followed by a number.
         // This may optionally be followed by a minus (-) followed by a second number.
         // The dot (.) and file name suffix (conf or efi) must immediately follow.
@@ -382,11 +389,9 @@ impl<S: Signer> Installer<S> {
             return Ok(false);
         }
 
-        if let Some(pcrlock_paths) = &self.pcrlock_paths {
-            let lanzaboote_image_pcrlock =
-                pcrlock_paths.lanzaboote_measurement(generation.version_tag());
-            if lanzaboote_image_pcrlock.exists() {
-                self.gc_roots.extend([&lanzaboote_image_pcrlock]);
+        if let Some(path) = measurement {
+            if path.exists() {
+                self.gc_roots.extend([path]);
             } else {
                 return Ok(false);
             }
