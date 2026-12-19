@@ -32,7 +32,7 @@ pub struct InstallerBuilder {
     systemd_boot_loader_config: PathBuf,
     configuration_limit: usize,
     bootcounting_initial_tries: u32,
-    pcrlock_directory: Option<PathBuf>,
+    pcrlock_paths: Option<PcrlockPaths>,
     protected_system: Option<PathBuf>,
     esp: PathBuf,
     generation_links: Vec<PathBuf>,
@@ -47,7 +47,7 @@ impl InstallerBuilder {
         systemd_boot_loader_config: PathBuf,
         configuration_limit: usize,
         bootcounting_initial_tries: u32,
-        pcrlock_directory: Option<PathBuf>,
+        pcrlock_paths: Option<PcrlockPaths>,
         protected_system: Option<PathBuf>,
         esp: PathBuf,
         generation_links: Vec<PathBuf>,
@@ -59,7 +59,7 @@ impl InstallerBuilder {
             systemd_boot_loader_config,
             configuration_limit,
             bootcounting_initial_tries,
-            pcrlock_directory,
+            pcrlock_paths,
             protected_system,
             esp,
             generation_links,
@@ -71,8 +71,7 @@ impl InstallerBuilder {
         let esp_paths = SystemdEspPaths::new(self.esp, self.arch);
         gc_roots.extend(esp_paths.iter());
 
-        let pcrlock_paths = self.pcrlock_directory.map(PcrlockPaths::new);
-        if let Some(pcrlock_paths) = &pcrlock_paths {
+        if let Some(pcrlock_paths) = &self.pcrlock_paths {
             gc_roots.extend(pcrlock_paths.iter());
         };
 
@@ -85,7 +84,7 @@ impl InstallerBuilder {
             signer,
             configuration_limit: self.configuration_limit,
             bootcounting_initial_tries: self.bootcounting_initial_tries,
-            pcrlock_paths,
+            pcrlock_paths: self.pcrlock_paths,
             protected_system: self.protected_system,
             esp_paths,
             generation_links: self.generation_links,
@@ -156,6 +155,10 @@ impl<S: Signer> Installer<S> {
         self.install_generations_from_links(links.iter())?;
 
         self.install_systemd_boot()?;
+
+        if let Some(paths) = &self.pcrlock_paths {
+            paths.remove_excluded()?;
+        }
 
         if self.broken_gens.is_empty() {
             log::info!("Collecting garbage...");
@@ -260,7 +263,7 @@ impl<S: Signer> Installer<S> {
         let measurement = self
             .pcrlock_paths
             .as_ref()
-            .map(|paths| paths.lanzaboote_measurement(generation.version_tag()));
+            .and_then(|paths| paths.lanzaboote_measurement(generation));
 
         // If the generation is already properly installed, don't overwrite it.
         if self.register_installed_generation(generation, measurement.as_ref())? {

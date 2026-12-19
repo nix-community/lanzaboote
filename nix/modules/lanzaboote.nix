@@ -40,6 +40,7 @@ let
         ++ lib.optionals (cfg.measuredBoot.enable && pcr 4) [
           "--pcrlock-directory=${cfg.measuredBoot.pcrlockDirectory}"
         ]
+        ++ map (name: "--pcrlock-exclude-specialisation=${name}") excludedSpecialisations
         ++ [
           efiSysMountPoint
         ]
@@ -66,6 +67,9 @@ let
   json = pkgs.formats.json { };
 
   pcr = n: lib.elem n cfg.measuredBoot.pcrs;
+  excludedSpecialisations = lib.optionals (
+    cfg.enable && cfg.measuredBoot.enable
+  ) cfg.measuredBoot.excludedSpecialisations;
 
   staticMeasurements = pkgs.runCommand "pcrlock.d" { preferLocalBuild = true; } ''
     mkdir -p $out
@@ -98,6 +102,22 @@ in
       Removed this internal option intended for testig only without replacement.
     '')
   ];
+
+  # An excluded boot cannot update the policy. Extend existing specialisations
+  # rather than creating entries for names that only occur in older generations.
+  options.specialisation = lib.mkOption {
+    type = lib.types.attrsOf (
+      lib.types.submodule (
+        { name, ... }:
+        {
+          configuration = lib.mkIf (lib.elem name excludedSpecialisations) {
+            systemd.services.systemd-pcrlock-make-policy.enable = false;
+            systemd.services.auto-cryptenroll.enable = false;
+          };
+        }
+      )
+    );
+  };
 
   options.boot.lanzaboote = {
     enable = lib.mkEnableOption "Enable the LANZABOOTE";
@@ -353,6 +373,22 @@ in
         '';
       };
 
+      excludedSpecialisations = lib.mkOption {
+        type = lib.types.listOf lib.types.nonEmptyStr;
+        default = [ ];
+        example = [ "rescue" ];
+        apply = lib.unique;
+        description = ''
+          Specialisations to sign and install without authorising them to
+          unlock the disk through Lanzaboote’s TPM policy. Names match
+          exactly across all generations. The unspecialised entry is always
+          included. Requires PCR 4, which identifies the boot image.
+
+          Running the installer from a generation without these exclusions
+          can authorise the specialisations again.
+        '';
+      };
+
       upstreamStaticMeasurements = lib.mkOption {
         type = lib.types.listOf lib.types.str;
         default = [ ];
@@ -450,6 +486,10 @@ in
 
             Set `boot.lanzaboote.configurationLimit = 4;` to reduce the number of generations you store.
         '';
+      }
+      {
+        assertion = excludedSpecialisations != [ ] -> pcr 4;
+        message = "Add 4 to `boot.lanzaboote.measuredBoot.pcrs` to exclude specialisations from TPM unlock.";
       }
     ];
 
