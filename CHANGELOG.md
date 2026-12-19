@@ -4,6 +4,11 @@
 
 ### Changed
 
+- Measured Boot now requires every selected PCR in the policy by default.
+  Use systemd 262 or later and set `boot.lanzaboote.measuredBoot.pcrs`, or
+  set `boot.lanzaboote.measuredBoot.strict = false;` for the previous behaviour.
+- When first enabling Measured Boot, reboot to create the TPM policy before
+  enrolling it. Rebuilds still update an existing policy immediately.
 - The Measured Boot integration now supports locking against PCR4 throughout
   consecutive bootloader updates without rebooting, improving the handling
   added in `1.2.0`.
