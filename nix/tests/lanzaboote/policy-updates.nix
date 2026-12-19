@@ -42,5 +42,20 @@
         machine.wait_for_unit("multi-user.target")
         machine.succeed(f"systemctl start {unit}")
         machine.succeed(f"jq -e '([.pcrValues[].pcr] | unique) == [4,7]' {policy}")
+
+      with subtest("Refuse to drop PCR 7 by default"):
+        machine.succeed(install)
+        original = machine.succeed(f"sha256sum {policy}")
+
+        # The installer recreates the PCR 4 files, but not the description of
+        # the Secure Boot policy. Without it, systemd-pcrlock would omit PCR 7.
+        machine.succeed("mv /var/lib/pcrlock.d/240-secureboot-policy.pcrlock.d/generated.pcrlock /run/systemd/")
+        error = "PCRs dropped from protection mask: 7"
+        t.assertIn(error, machine.fail(f"{install} 2>&1"))
+        t.assertEqual(machine.succeed(f"sha256sum {policy}"), original)
+
+        machine.fail(f"systemctl restart {unit}")
+        t.assertIn(error, machine.succeed(f"journalctl -b -u {unit} --no-pager"))
+        t.assertEqual(machine.succeed(f"sha256sum {policy}"), original)
     '';
 }

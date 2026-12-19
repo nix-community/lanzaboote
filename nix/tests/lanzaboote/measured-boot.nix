@@ -25,6 +25,8 @@
         configurationLimit = 4;
         measuredBoot = {
           enable = true;
+          # Enrol before the first boot of the new image, without PCR 4.
+          strict = false;
           pcrs = [
             0
             1

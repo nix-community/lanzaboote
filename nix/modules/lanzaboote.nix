@@ -16,6 +16,7 @@ let
   loaderConfigFile = loaderSettingsFormat.generate "loader.conf" cfg.settings;
 
   configurationLimit = if cfg.configurationLimit == null then 0 else cfg.configurationLimit;
+  strict = cfg.measuredBoot.enable && cfg.measuredBoot.strict;
 
   efiSysMountPoints = [
     espMountPoint
@@ -98,6 +99,7 @@ let
       "--policy=${cfg.measuredBoot.pcrlockPolicy}"
       "--location=770"
     ]
+    ++ lib.optional strict "--strict=yes"
     ++ lib.map (pcr: "--pcr=${toString pcr}") cfg.measuredBoot.pcrs
   );
 in
@@ -346,6 +348,19 @@ in
         '';
       };
 
+      strict = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = ''
+          Require the TPM policy to include every PCR selected in `pcrs`.
+          This requires systemd 262 or later and a non-empty `pcrs` list.
+
+          If set to `false`, `systemd-pcrlock` may omit PCRs it cannot
+          predict, allowing the TPM to release the disk key without
+          checking them.
+        '';
+      };
+
       pcrlockDirectory = lib.mkOption {
         type = lib.types.path;
         default = "/var/lib/pcrlock.d";
@@ -449,6 +464,10 @@ in
             1. Include the Microsoft keys via autoEnrollKeys.includeMicrosoftKeys
             2. Accept the risk via autoEnrollKeys.allowBrickingMyMachine
         '';
+      }
+      {
+        assertion = strict -> cfg.measuredBoot.pcrs != [ ];
+        message = "Select PCRs in `boot.lanzaboote.measuredBoot.pcrs` or set `boot.lanzaboote.measuredBoot.strict = false;`.";
       }
       {
         assertion = cfg.measuredBoot.enable -> (configurationLimit > 0 && configurationLimit <= 4);
