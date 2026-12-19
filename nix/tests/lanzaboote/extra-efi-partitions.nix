@@ -22,5 +22,9 @@
       # Similar to basic.nix test, except ensure we have copies of the relevant files on both EFI partitions.
       t.assertIn("Kernel Type: uki", machine.succeed("bootctl kernel-inspect /boot/EFI/Linux/nixos-generation-1-*.efi"))
       t.assertIn("Kernel Type: uki", machine.succeed("bootctl kernel-inspect /boot2/EFI/Linux/nixos-generation-1-*.efi"))
+
+      # Success on /boot2 must not hide a failure on /boot.
+      machine.succeed("mount -t tmpfs -o ro tmpfs /boot")
+      machine.fail("${nodes.machine.boot.loader.external.installHook}")
     '';
 }
