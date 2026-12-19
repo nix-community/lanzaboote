@@ -27,6 +27,7 @@ in
   auto-generate-enroll = runTest ./lanzaboote/auto-generate-enroll.nix;
   boot-counting = runTest ./lanzaboote/boot-counting.nix;
   measured-boot = runTest ./lanzaboote/measured-boot.nix;
+  policy-updates = runTest ./lanzaboote/policy-updates.nix;
   auto-reboot = runTest ./lanzaboote/auto-reboot.nix;
   protected-system = runTest ./lanzaboote/protected-system.nix;
 

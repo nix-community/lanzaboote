@@ -47,16 +47,24 @@ let
       + " /nix/var/nix/profiles/system-*-link"
     );
 
-  installHook = pkgs.writeShellScriptBin "lzbt" (
-    ''
-      set -e
-      ${lib.concatStringsSep "\n" (map mkInstallCommand efiSysMountPoints)}
-    ''
-    + lib.optionalString cfg.measuredBoot.enable ''
+  mkInstallHook =
+    policyCommand:
+    pkgs.writeShellScriptBin "lzbt" (
+      ''
+        set -e
+        ${lib.concatStringsSep "\n" (map mkInstallCommand efiSysMountPoints)}
+      ''
+      + lib.optionalString cfg.measuredBoot.enable policyCommand
+    );
+
+  installHook = mkInstallHook ''
+    if [[ -e ${lib.escapeShellArg cfg.measuredBoot.pcrlockPolicy} ]]; then
       echo "Predicting the PCR state for future boots..."
       ${makePolicyCommand}
-    ''
-  );
+    else
+      echo "Reboot into the new generation to create the initial TPM policy."
+    fi
+  '';
 
   format = pkgs.formats.yaml { };
   sbctlConfigFile = format.generate "sbctl.conf" {
@@ -622,9 +630,8 @@ in
         RemainAfterExit = lib.mkIf (!cfg.measuredBoot.autoCryptenroll.autoReboot) true;
         StateDirectory = "auto-cryptenroll";
         ExecStart = [
-          # Re-create all artifacts on the ESP to generate pcrlock measurements
-          # for PCR 4. This will also create a new pcrlock policy.
-          "${installHook}/bin/lzbt"
+          # Unlike a rebuild, enrolment needs a policy even on the first boot.
+          "${mkInstallHook makePolicyCommand}/bin/lzbt"
           ''
             systemd-cryptenroll \
               --wipe-slot=tpm2 \
