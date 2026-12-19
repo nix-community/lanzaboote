@@ -13,6 +13,8 @@ volume to Measured Boot.
 
 ## Check Whether Your System Supports Measured Boot
 
+This guide requires systemd 262 or later. Check that your TPM is supported:
+
 ```console
 $ /run/current-system/systemd/lib/systemd/systemd-pcrlock is-supported
 yes
