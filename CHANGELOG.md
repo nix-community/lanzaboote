@@ -4,6 +4,8 @@
 
 ### Changed
 
+- When first enabling Measured Boot, reboot to create the TPM policy before
+  enrolling it. Rebuilds still update an existing policy immediately.
 - The Measured Boot integration now supports locking against PCR4 throughout
   consecutive bootloader updates without rebooting, improving the handling
   added in `1.2.0`.

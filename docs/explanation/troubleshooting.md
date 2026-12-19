@@ -92,7 +92,10 @@ Failed to submit PCR policy to TPM: Remote address changed
 Failed to submit AuthorizeNV policy: Remote address changed
 ```
 
-Remove `/var/lib/systemd/pcrlock.json` and run `nixos-rebuild` to re-initialize `pcrlock.json`.
+First verify that you can unlock the volume with a recovery key or passphrase.
+Remove `/var/lib/systemd/pcrlock.json`, run `nixos-rebuild boot`, and reboot
+into the new generation. Check that `systemd-pcrlock-make-policy.service`
+successfully created the replacement policy before re-enrolling.
 
 After the PCR lock has been removed and re-created, you will need to manually re-enroll it. Run cryptenroll with `--wipe-slot=tpm2`:
 
