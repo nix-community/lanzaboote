@@ -259,6 +259,16 @@ in
           --bootcounting-initial-tries ''${toString config.boot.lanzaboote.bootCounting.initialTries}'';
     };
 
+    installHook = lib.mkOption {
+      description = ''
+        The complete install hook which Lanzaboote sets to boot.loader.external.installHook.
+        Useful to pre/post-patch the install hook.
+      '';
+      type = lib.types.package;
+      readOnly = true;
+      default = installHook;
+    };
+
     extraEfiSysMountPoints = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       description = ''
@@ -462,7 +472,7 @@ in
     boot.loader.supportsInitrdSecrets = true;
     boot.loader.external = {
       enable = true;
-      installHook = "${installHook}/bin/lzbt";
+      installHook = "${lib.getExe installHook}";
     };
     boot.lanzaboote.measuredBoot.upstreamStaticMeasurements =
       lib.optionals (pcr 0 || pcr 1 || pcr 2 || pcr 3 || pcr 4) [
@@ -598,7 +608,7 @@ in
 
           # Re-sign all the artifacts on the ESP after the new keys have been
           # auto enrolled.
-          ${installHook}/bin/lzbt
+          ${lib.getExe installHook}
         '';
     };
 
@@ -624,7 +634,7 @@ in
         ExecStart = [
           # Re-create all artifacts on the ESP to generate pcrlock measurements
           # for PCR 4. This will also create a new pcrlock policy.
-          "${installHook}/bin/lzbt"
+          "${lib.getExe installHook}"
           ''
             systemd-cryptenroll \
               --wipe-slot=tpm2 \
