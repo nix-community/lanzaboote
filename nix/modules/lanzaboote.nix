@@ -49,6 +49,7 @@ let
 
   installHook = pkgs.writeShellScriptBin "lzbt" (
     ''
+      set -e
       ${lib.concatStringsSep "\n" (map mkInstallCommand efiSysMountPoints)}
     ''
     + lib.optionalString cfg.measuredBoot.enable ''
