@@ -13,6 +13,8 @@ volume to Measured Boot.
 
 ## Check Whether Your System Supports Measured Boot
 
+This guide requires systemd 262 or later. Check that your TPM is supported:
+
 ```console
 $ sudo /run/current-system/systemd/lib/systemd/systemd-pcrlock is-supported
 yes
@@ -59,11 +61,21 @@ nixos-rebuild boot
 > `boot.lanzaboote.measuredBoot.pcrlockPolicy` and
 > `boot.lanzaboote.measuredBoot.pcrlockDirectory` across reboots.
 
-Now reboot:
+Reboot into the new generation to create the initial TPM policy:
 
 ```
 reboot
 ```
+
+Check that Lanzaboote created the TPM policy:
+
+```console
+$ systemctl is-active systemd-pcrlock-make-policy
+active
+```
+
+If the result isn’t `active`, don’t enrol the disk yet. Run
+`journalctl -b -u systemd-pcrlock-make-policy` to see what went wrong.
 
 ## Enroll the Policy
 

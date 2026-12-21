@@ -25,6 +25,22 @@ See the
 [UAPI.7](https://uapi-group.org/specifications/specs/linux_tpm_pcr_registry/)
 spec for a full explanation of what is measured into each PCR.
 
+## Why Lanzaboote requires every selected PCR
+
+If a policy leaves out a PCR, a change to that PCR alone will no longer
+stop the TPM from releasing the disk key.
+
+To predict which PCR values to allow on the next boot, `systemd-pcrlock`
+compares the boot event log with the values in the TPM and the descriptions
+of expected events in `.pcrlock` files. It normally drops a PCR if replaying
+the log gives a different value, an event has no matching description, or
+an expected event is missing.
+
+By default, Lanzaboote refuses to create or replace the policy in that case.
+For example, during automatic enrolment the installer may have recorded a
+different boot image from the one currently running. Booting the installed
+image lets `autoCryptenroll` retry without giving up the check on PCR 4.
+
 ## Boot Loader and Lanzaboote Measurements
 
 The most important measurement for Lanzaboote is PCR 4. It covers the boot
