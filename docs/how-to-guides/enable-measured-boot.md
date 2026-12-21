@@ -14,7 +14,7 @@ volume to Measured Boot.
 ## Check Whether Your System Supports Measured Boot
 
 ```console
-$ /run/current-system/systemd/lib/systemd/systemd-pcrlock is-supported
+$ sudo /run/current-system/systemd/lib/systemd/systemd-pcrlock is-supported
 yes
 ```
 
