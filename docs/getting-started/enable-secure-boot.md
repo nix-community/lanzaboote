@@ -56,10 +56,10 @@ Instead, choose the option to erase the existing Platform Key.
 
 ## Enroll Keys
 
-Once you have booted back into NixOS, you have to enroll your keys to activate Secure Boot. We include Microsoft keys here to avoid boot issues.
+Once you have booted back into NixOS, you have to enroll your keys to activate Secure Boot. We include Microsoft keys here to avoid boot issues and `--ignore-immutable` to handle firmware which does not remove the KEK and db variables in Setup Mode.
 
 ```console
-$ sudo sbctl enroll-keys --microsoft
+$ sudo sbctl enroll-keys --ignore-immutable --microsoft
 Enrolling keys to EFI variables...
 With vendor keys from microsoft...✓
 Enrolled keys to the EFI variables!
