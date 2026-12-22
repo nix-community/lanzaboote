@@ -3,7 +3,8 @@
   "extends": [
     "config:base",
     "group:all",
-    "schedule:weekly"
+    "schedule:weekly",
+    ":semanticCommitsDisabled"
   ],
   "lockFileMaintenance": {
     "enabled": true
@@ -11,5 +12,11 @@
   "dependencyDashboard": true,
   "nix": {
     "enabled": true
-  }
+  },
+  "packageRules": [
+    {
+      "matchManagers": ["rust-toolchain"],
+      "enabled": false
+    }
+  ]
 }
