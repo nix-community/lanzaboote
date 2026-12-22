@@ -1,4 +1,3 @@
-use crate::pe::lanzaboote_image;
 use crate::utils::SecureTempDirExt;
 use std::ffi::OsString;
 use std::io::Write;
@@ -78,16 +77,6 @@ impl Signer for LocalKeyPair {
         self.sign_and_copy(store_path, to)?;
 
         Ok(std::fs::read(to)?)
-    }
-
-    fn build_and_sign_stub(&self, stub: &crate::pe::StubParameters) -> Result<Vec<u8>> {
-        let working_tree = tempdir()?;
-        let lzbt_image_path =
-            lanzaboote_image(&working_tree, stub).context("Failed to build a lanzaboote image")?;
-        let to = working_tree.path().join("signed-stub.efi");
-        self.sign_and_copy(&lzbt_image_path, &to)?;
-
-        std::fs::read(&to).context("Failed to read a lanzaboote image")
     }
 
     fn verify(&self, pe_binary: &[u8]) -> Result<bool> {

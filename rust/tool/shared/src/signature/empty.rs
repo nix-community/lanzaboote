@@ -1,8 +1,6 @@
-use crate::pe::lanzaboote_image;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use tempfile::tempdir;
 
 use super::Signer;
 
@@ -31,14 +29,6 @@ impl Signer for EmptyKeyPair {
 
     fn sign_store_path(&self, store_path: &Path) -> Result<Vec<u8>> {
         Ok(std::fs::read(store_path)?)
-    }
-
-    fn build_and_sign_stub(&self, stub: &crate::pe::StubParameters) -> Result<Vec<u8>> {
-        let working_tree = tempdir()?;
-        let lzbt_image_path =
-            lanzaboote_image(&working_tree, stub).context("Failed to build a lanzaboote image")?;
-
-        std::fs::read(&lzbt_image_path).context("Failed to read a lanzaboote image")
     }
 
     fn verify(&self, _pe_binary: &[u8]) -> Result<bool> {
