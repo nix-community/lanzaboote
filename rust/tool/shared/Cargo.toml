@@ -20,3 +20,4 @@ goblin.workspace = true
 serde = { version = "1.0.228", features = ["derive"] }
 time = "0.3"
 walkdir = "3"
+object = { version = "0.41", default-features = false, features = [ "read_core", "coff", "pe", "std" ] }

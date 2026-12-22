@@ -4,8 +4,6 @@ mod local;
 use anyhow::{Context, Result, bail};
 use std::path::Path;
 
-use crate::pe::StubParameters;
-
 pub use empty::EmptyKeyPair;
 pub use local::LocalKeyPair;
 
@@ -33,12 +31,6 @@ pub trait Signer {
     /// or, is not a trusted Nix store path, or is not a PE binary.
     /// Once the store path is signed, you are expected to return the signed contents.
     fn sign_store_path(&self, store_path: &Path) -> Result<Vec<u8>>;
-
-    /// Assembles a stub using the tool of your choice, you can use
-    /// [`crate::pe::lanzaboote_image`] for this.
-    /// Once the stub is assembled, you are expected to sign it and returns its binary
-    /// representation.
-    fn build_and_sign_stub(&self, stub: &StubParameters) -> Result<Vec<u8>>;
 
     /// Returns an opaque public key, used for tools to derive content-addressability
     /// of the various files generated and installed in the ESP.

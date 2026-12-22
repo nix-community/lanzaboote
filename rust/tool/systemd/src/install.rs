@@ -21,9 +21,9 @@ use lanzaboote_tool::esp::EspPaths;
 use lanzaboote_tool::gc::Roots;
 use lanzaboote_tool::generation::{Generation, GenerationLink};
 use lanzaboote_tool::os_release::OsRelease;
-use lanzaboote_tool::pe::{self, append_initrd_secrets, lanzaboote_image};
+use lanzaboote_tool::pe::{self, Image, append_initrd_secrets};
 use lanzaboote_tool::signature::Signer;
-use lanzaboote_tool::utils::{SecureTempDirExt, file_hash};
+use lanzaboote_tool::utils::{SecureTempDirExt, file_hash, tmpname};
 
 pub struct InstallerBuilder {
     lanzaboote_stub: PathBuf,
@@ -332,8 +332,10 @@ impl<S: Signer> Installer<S> {
         .with_cmdline(&kernel_cmdline)
         .with_os_release_contents(os_release_contents.as_bytes());
 
-        let lanzaboote_image_path = lanzaboote_image(&tempdir, &parameters)
-            .context("Failed to build and sign lanzaboote stub image.")?;
+        let image = Image::assemble(&parameters).context("Failed to build lanzaboote image.")?;
+        let lanzaboote_image_path = tempdir
+            .write_secure_file(image.as_slice())
+            .context("Failed to write image to tmp path")?;
 
         if let Some(pcrlock_paths) = &self.pcrlock_paths {
             let lanzaboote_image_pcrlock =

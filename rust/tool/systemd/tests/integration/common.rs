@@ -144,7 +144,7 @@ pub fn setup_toplevel(tmpdir: &Path) -> Result<PathBuf> {
 
     // To simplify the test setup, we use the systemd stub for all PE binaries used by lanzatool.
     // Lanzatool doesn't care whether its actually a kernel or initrd but only whether it can
-    // manipulate the PE binary with objcopy and/or sign it with sbsigntool. For testing lanzatool
+    // manipulate the PE binary and/or sign it with sbsigntool. For testing lanzatool
     // in isolation this should suffice.
     fs::copy(&test_systemd_stub, initrd_path)?;
     fs::copy(&test_systemd_stub, kernel_path)?;
