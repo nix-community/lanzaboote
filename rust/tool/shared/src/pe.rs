@@ -1,15 +1,15 @@
-use std::ffi::OsString;
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{Context, Result};
-use goblin::pe::PE;
+use anyhow::{Context, Result, bail};
+use object::{
+    read::pe::{ImageOptionalHeader, PeFile64},
+    {LittleEndian as LE, U32, pe, pod},
+};
 use serde::{Deserialize, Serialize};
-use tempfile::TempDir;
 
-use crate::utils::{SecureTempDirExt, file_hash, tmpname};
+use crate::utils::file_hash;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct StubParameters {
@@ -85,105 +85,120 @@ pub fn append_initrd_secrets(
     Ok(())
 }
 
-/// Assemble a lanzaboote image.
-pub fn lanzaboote_image(
-    // Because the returned path of this function is inside the tempdir as well, the tempdir must
-    // live longer than the function. This is why it cannot be created inside the function.
-    tempdir: &TempDir,
-    stub_parameters: &StubParameters,
-) -> Result<PathBuf> {
-    // objcopy can only copy files into the PE binary. That's why we
-    // have to write the contents of some bootspec properties to disk.
-    let kernel_cmdline_file =
-        tempdir.write_secure_file(stub_parameters.kernel_cmdline.join(" "))?;
-
-    let kernel_path_file = tempdir.write_secure_file(&stub_parameters.kernel_path_at_esp)?;
-    let kernel_hash_file =
-        tempdir.write_secure_file(file_hash(&stub_parameters.kernel_store_path)?.as_slice())?;
-
-    let initrd_path_file = tempdir.write_secure_file(&stub_parameters.initrd_path_at_esp)?;
-    let initrd_hash_file =
-        tempdir.write_secure_file(file_hash(&stub_parameters.initrd_store_path)?.as_slice())?;
-
-    let os_release = tempdir.write_secure_file(&stub_parameters.os_release_contents)?;
-    let os_release_offs = stub_offset(&stub_parameters.lanzaboote_store_path)?;
-    let kernel_cmdline_offs = os_release_offs + file_size(&os_release)?;
-    let initrd_path_offs = kernel_cmdline_offs + file_size(&kernel_cmdline_file)?;
-    let kernel_path_offs = initrd_path_offs + file_size(&initrd_path_file)?;
-    let initrd_hash_offs = kernel_path_offs + file_size(&kernel_path_file)?;
-    let kernel_hash_offs = initrd_hash_offs + file_size(&initrd_hash_file)?;
-
-    let sections = vec![
-        s(".osrel", os_release, os_release_offs),
-        s(".cmdline", kernel_cmdline_file, kernel_cmdline_offs),
-        s(".initrd", initrd_path_file, initrd_path_offs),
-        s(".linux", kernel_path_file, kernel_path_offs),
-        s(".initrdh", initrd_hash_file, initrd_hash_offs),
-        s(".linuxh", kernel_hash_file, kernel_hash_offs),
-    ];
-
-    let image_path = tempdir.path().join(tmpname());
-    wrap_in_pe(
-        &stub_parameters.lanzaboote_store_path,
-        sections,
-        &image_path,
-    )?;
-    Ok(image_path)
+pub struct Image {
+    data: Vec<u8>,
 }
 
-/// Take a PE binary stub and attach sections to it.
-///
-/// The resulting binary is then written to a newly created file at the provided output path.
-fn wrap_in_pe(stub: &Path, sections: Vec<Section>, output: &Path) -> Result<()> {
-    let mut args: Vec<OsString> = sections.iter().flat_map(Section::to_objcopy).collect();
-
-    [stub.as_os_str(), output.as_os_str()]
-        .iter()
-        .for_each(|a| args.push(a.into()));
-
-    let status = Command::new("objcopy")
-        .args(&args)
-        .status()
-        .context("Failed to run objcopy. Most likely, the binary is not on PATH.")?;
-    if !status.success() {
-        return Err(anyhow::anyhow!(
-            "Failed to wrap in pe with args `{:?}`",
-            &args
-        ));
+impl Image {
+    fn new(data: Vec<u8>) -> Self {
+        Self { data }
     }
 
-    Ok(())
-}
+    pub fn assemble(stub_parameters: &StubParameters) -> Result<Self> {
+        let mut image = Self::new(
+            fs::read(&stub_parameters.lanzaboote_store_path).with_context(|| {
+                format!(
+                    "Failed to read stub from Nix Store: {}",
+                    stub_parameters.lanzaboote_store_path.display()
+                )
+            })?,
+        );
 
-struct Section {
-    name: &'static str,
-    file_path: PathBuf,
-    offset: u64,
-}
+        image.add_section(".osrel", &stub_parameters.os_release_contents)?;
+        image.add_section(".cmdline", stub_parameters.kernel_cmdline.join(" "))?;
+        image.add_section(".initrd", &stub_parameters.initrd_path_at_esp)?;
+        image.add_section(".linux", &stub_parameters.kernel_path_at_esp)?;
+        image.add_section(".initrdh", file_hash(&stub_parameters.initrd_store_path)?)?;
+        image.add_section(".linuxh", file_hash(&stub_parameters.kernel_store_path)?)?;
 
-impl Section {
-    /// Create objcopy `-add-section` command line parameters that
-    /// attach the section to a PE file.
-    fn to_objcopy(&self) -> Vec<OsString> {
-        // There is unfortunately no format! for OsString, so we cannot
-        // just format a path.
-        let mut map_str: OsString = format!("{}=", self.name).into();
-        map_str.push(&self.file_path);
-
-        vec![
-            OsString::from("--add-section"),
-            map_str,
-            OsString::from("--change-section-vma"),
-            format!("{}={:#x}", self.name, self.offset).into(),
-        ]
+        Ok(image)
     }
-}
 
-fn s(name: &'static str, file_path: impl AsRef<Path>, offset: u64) -> Section {
-    Section {
-        name,
-        file_path: file_path.as_ref().into(),
-        offset,
+    pub fn as_slice(&self) -> &[u8] {
+        &self.data
+    }
+
+    fn add_section(&mut self, name: impl AsRef<str>, data: impl AsRef<[u8]>) -> Result<()> {
+        let name = name.as_ref();
+        let file = PeFile64::parse(&*self.data)?;
+        let file_header = &file.nt_headers().file_header;
+        let opt = &file.nt_headers().optional_header;
+        let sect_align = opt.section_alignment();
+        let file_align = usize::try_from(opt.file_alignment())?;
+        let headers_end = usize::try_from(opt.size_of_headers())?;
+        if headers_end > self.data.len() {
+            bail!("SizeOfHeaders is past the end of the file")
+        }
+
+        // Find the free slot after the last section header.
+        let nt = usize::try_from(file.dos_header().nt_headers_offset())?;
+        let count = file_header.number_of_sections.get(LE);
+        let slot = nt
+            .strict_add(size_of::<u32>()) // PE signature
+            .strict_add(size_of::<pe::ImageFileHeader>())
+            .strict_add(usize::from(file_header.size_of_optional_header.get(LE)))
+            .strict_add(usize::from(count) * size_of::<pe::ImageSectionHeader>());
+        if name.len() > 8 {
+            bail!("Section name '{name}' too long. Can only be 8 bytes")
+        }
+        if slot.strict_add(size_of::<pe::ImageSectionHeader>()) > headers_end {
+            bail!("No more room for another PE section")
+        }
+
+        // Lay out the new section, in memory and in the file.
+        let rva = opt.size_of_image().next_multiple_of(sect_align);
+        let size = u32::try_from(data.as_ref().len())?;
+        let image_size = (rva.checked_add(size).context("")?).next_multiple_of(sect_align);
+        let offset = self.data.len().next_multiple_of(file_align);
+        let raw_size = data.as_ref().len().next_multiple_of(file_align);
+
+        // Like objcopy, recompute this from the raw sizes of all initialized data sections.
+        let initialized_data = file
+            .section_table()
+            .iter()
+            .filter(|s| {
+                s.characteristics
+                    .get(LE)
+                    .contains(pe::IMAGE_SCN_CNT_INITIALIZED_DATA)
+            })
+            .map(|s| s.size_of_raw_data.get(LE))
+            .sum::<u32>()
+            .strict_add(u32::try_from(raw_size)?);
+
+        // Append the data, padded to the file alignment.
+        self.data.resize(offset, 0);
+        self.data.extend_from_slice(data.as_ref());
+        self.data.resize(offset.strict_add(raw_size), 0);
+
+        // Fill in the section header.
+        let (header, _) = pod::from_bytes_mut::<pe::ImageSectionHeader>(&mut self.data[slot..])
+            .ok()
+            .context("Invalid section header")?;
+        *header = pe::ImageSectionHeader::default();
+        header.name[..name.len()].copy_from_slice(name.as_bytes());
+        header.virtual_size = U32::new(LE, size);
+        header.virtual_address = U32::new(LE, rva);
+        header.size_of_raw_data = U32::new(LE, raw_size.try_into()?);
+        header.pointer_to_raw_data = U32::new(LE, offset.try_into()?);
+        header.characteristics = U32::new(
+            LE,
+            pe::IMAGE_SCN_CNT_INITIALIZED_DATA | pe::IMAGE_SCN_MEM_READ,
+        );
+
+        // Update the image headers.
+        let (nt, _) = pod::from_bytes_mut::<pe::ImageNtHeaders64>(&mut self.data[nt..])
+            .ok()
+            .context("Invalid NT headers")?;
+        nt.file_header
+            .number_of_sections
+            .set(LE, count.strict_add(1));
+        nt.optional_header
+            .size_of_initialized_data
+            .set(LE, initialized_data);
+        nt.optional_header.size_of_image.set(LE, image_size);
+        nt.optional_header.check_sum.set(LE, 0);
+
+        Ok(())
     }
 }
 
@@ -193,7 +208,7 @@ fn esp_relative_uefi_path(esp: &Path, path: &Path) -> Result<String> {
         .strip_prefix(esp)
         .with_context(|| format!("Failed to strip esp prefix: {:?} from: {:?}", esp, path))?;
     let uefi_path = uefi_path(relative_path)?;
-    Ok(format!("\\{}", &uefi_path))
+    Ok(format!("\\{}", uefi_path))
 }
 
 /// Convert a path to a UEFI string representation.
@@ -205,41 +220,6 @@ fn uefi_path(path: &Path) -> Result<String> {
         .to_owned()
         .map(|x| x.replace('/', "\\"))
         .with_context(|| format!("Failed to convert {:?} to an UEFI path", path))
-}
-
-fn stub_offset(binary: &Path) -> Result<u64> {
-    let pe_binary = fs::read(binary).context("Failed to read PE binary file")?;
-    let pe = PE::parse(&pe_binary).context("Failed to parse PE binary file")?;
-
-    let image_base = image_base(&pe);
-
-    // The Virtual Memory Address (VMA) is relative to the image base, aka the image base
-    // needs to be added to the virtual address to get the actual (but still virtual address)
-    Ok(u64::from(
-        pe.sections
-            .last()
-            .map(|s| s.virtual_size + s.virtual_address)
-            .expect("Failed to calculate offset"),
-    ) + image_base)
-}
-
-fn image_base(pe: &PE) -> u64 {
-    pe.header
-        .optional_header
-        .expect("Failed to find optional header, you're fucked")
-        .windows_fields
-        .image_base
-}
-
-fn file_size(path: impl AsRef<Path>) -> Result<u64> {
-    Ok(fs::metadata(&path)
-        .with_context(|| {
-            format!(
-                "Failed to read file metadata to calculate its size: {:?}",
-                path.as_ref()
-            )
-        })?
-        .size())
 }
 
 /// Read the data from a section of a PE binary.
@@ -279,5 +259,64 @@ mod tests {
         let converted_path = uefi_path(path).unwrap();
         let expected_path = String::from("lanzaboote\\is\\great.txt");
         assert_eq!(converted_path, expected_path);
+    }
+
+    fn systemd_stub() -> Result<Vec<u8>> {
+        #[cfg(target_arch = "aarch64")]
+        static SYSTEMD_STUB_FILENAME: &str = "linuxaa64.efi.stub";
+        #[cfg(target_arch = "x86_64")]
+        static SYSTEMD_STUB_FILENAME: &str = "linuxx64.efi.stub";
+
+        let test_systemd = std::env::var("TEST_SYSTEMD")?;
+        let path = format!("{test_systemd}/lib/systemd/boot/efi/{SYSTEMD_STUB_FILENAME}",);
+
+        fs::read(path).context("Failed to read systemd stub")
+    }
+
+    #[test]
+    fn write_read_data_from_pe() -> Result<()> {
+        let mut image = Image::new(systemd_stub()?);
+        image.add_section(".suppe", "SUPPE")?;
+        assert_eq!(
+            read_section_data(image.as_slice(), ".suppe"),
+            Some(b"SUPPE".as_slice())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn too_long_section_name() -> Result<()> {
+        let mut image = Image::new(systemd_stub()?);
+        let result = image.add_section(".longsuppe", "SUPPE");
+        assert!(result.is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn section_name_8_bytes() -> Result<()> {
+        let mut image = Image::new(systemd_stub()?);
+        let result = image.add_section("12345678", "SUPPE");
+        assert!(result.is_ok());
+        Ok(())
+    }
+
+    #[test]
+    /// Eventually fail to add new PE sections.
+    ///
+    /// Don't hardcode a specific value because this might change between systemd versions.
+    fn too_many_sections() -> Result<()> {
+        let mut image = Image::new(systemd_stub()?);
+        let mut result: Result<()> = Ok(());
+
+        while result.is_ok() {
+            result = image.add_section(".section", "SUPPE");
+        }
+        // Icky to test error strings but otherwise we cannot really by sure why the function
+        // failed.
+        assert_eq!(
+            "No more room for another PE section",
+            result.err().unwrap().to_string()
+        );
+        Ok(())
     }
 }

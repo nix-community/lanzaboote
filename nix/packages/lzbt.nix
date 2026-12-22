@@ -2,7 +2,6 @@
   lib,
   buildRustApp,
   makeBinaryWrapper,
-  binutils-unwrapped,
   sbsigntool,
   systemd,
   stub,
@@ -24,7 +23,6 @@ buildRustApp {
     ];
 
     nativeCheckInputs = [
-      binutils-unwrapped
       sbsigntool
     ];
 
@@ -33,7 +31,6 @@ buildRustApp {
     postInstall =
       let
         path = lib.makeBinPath [
-          binutils-unwrapped
           sbsigntool
         ];
       in
