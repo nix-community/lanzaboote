@@ -23,7 +23,7 @@ use lanzaboote_tool::generation::{Generation, GenerationLink};
 use lanzaboote_tool::os_release::OsRelease;
 use lanzaboote_tool::pe::{self, Image, append_initrd_secrets};
 use lanzaboote_tool::signature::Signer;
-use lanzaboote_tool::utils::{SecureTempDirExt, file_hash, tmpname};
+use lanzaboote_tool::utils::{SecureTempDirExt, file_hash};
 
 pub struct InstallerBuilder {
     lanzaboote_stub: PathBuf,
