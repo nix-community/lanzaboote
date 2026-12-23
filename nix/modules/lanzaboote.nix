@@ -53,6 +53,7 @@ let
     pkgs.writeShellScriptBin "lzbt" (
       ''
         set -e
+        ${checkEsps}
         ${lib.concatStringsSep "\n" (map mkInstallCommand efiSysMountPoints)}
       ''
       + lib.optionalString cfg.measuredBoot.enable policyCommand
@@ -90,7 +91,76 @@ let
     )}
   '';
 
-  makePolicyCommand = lib.escapeShellArgs (
+  mirrorPolicy = cfg.measuredBoot.enable && cfg.extraEfiSysMountPoints != [ ];
+
+  # Check before installing any generation or changing the policy in the TPM.
+  checkEsps = lib.optionalString mirrorPolicy ''
+    for esp in ${lib.escapeShellArgs efiSysMountPoints}; do
+      if ! ${pkgs.util-linux}/bin/mountpoint -q -- "$esp"; then
+        echo "Expected a mounted ESP at $esp" >&2
+        exit 1
+      fi
+    done
+    boot=$(${config.systemd.package}/bin/bootctl --print-boot-path)
+    if [[ ! "$boot" -ef ${lib.escapeShellArg espMountPoint} ]]; then
+      echo "Expected systemd to write the boot policy to the primary ESP" >&2
+      exit 1
+    fi
+  '';
+
+  makePolicyCommand = if mirrorPolicy then toString makePolicyAndMirror else makePolicy;
+
+  # systemd-pcrlock writes to a single boot partition and may skip an
+  # unchanged policy. Always check the credential, even on a no-op rebuild.
+  makePolicyAndMirror = pkgs.writeShellScript "lzbt-make-policy" ''
+    set -euo pipefail
+    export PATH=${
+      lib.makeBinPath [
+        pkgs.coreutils
+        pkgs.diffutils
+        config.systemd.package
+      ]
+    }
+    ${checkEsps}
+    ${makePolicy}
+
+    # Other installations can share the ESP. Only copy our current policy.
+    credential=
+    for file in "$boot"/loader/credentials/pcrlock.*.cred; do
+      [[ -f "$file" ]] || continue
+      name=''${file##*/}
+      name=''${name%.cred}
+      if systemd-creds decrypt --allow-null --name="''${name,,}" --newline=yes "$file" - |
+          cmp -s - ${lib.escapeShellArg (toString cfg.measuredBoot.pcrlockPolicy)}; then
+        if [[ -n "$credential" ]]; then
+          echo "Multiple boot credentials match the current pcrlock policy" >&2
+          exit 1
+        fi
+        credential=$file
+      fi
+    done
+    if [[ -z "$credential" ]]; then
+      echo "No boot credential matches the current pcrlock policy" >&2
+      exit 1
+    fi
+
+    extraEsps=(${lib.escapeShellArgs cfg.extraEfiSysMountPoints})
+    for esp in "''${extraEsps[@]}"; do
+      dir="$esp/loader/credentials"
+      dest="$dir/''${credential##*/}"
+      cmp -s "$credential" "$dest" && continue
+      mkdir -p "$dir"
+      tmp=$(mktemp "$dir/.pcrlock.XXXXXXXX")
+      trap 'rm -f "$tmp"' EXIT
+      cp "$credential" "$tmp"
+      cmp "$credential" "$tmp"
+      mv -fT "$tmp" "$dest"
+      trap - EXIT
+      sync -f "$dir"
+    done
+  '';
+
+  makePolicy = lib.escapeShellArgs (
     [
       "${config.systemd.package}/lib/systemd/systemd-pcrlock"
       "make-policy"
@@ -273,6 +343,12 @@ in
       type = lib.types.listOf lib.types.str;
       description = ''
         List of EFI system partition mount points to install the bootloader to (additionally to boot.loader.efi.efiSysMountPoint).
+
+        With Measured Boot, mount all ESPs and make sure systemd uses the
+        primary ESP as its boot partition. The install hook and boot service
+        copy the current pcrlock credential from there to each extra ESP.
+        If a copy fails, fix the mount or free up space and rerun the hook
+        before rebooting. A missing primary credential requires recovery.
       '';
       default = [ ];
     };
@@ -542,6 +618,7 @@ in
       # Otherwise, systemd-pcrlock will not be able to write the boot loader
       # credential to the ESP if you're not using an automounted ESP.
       after = [ "local-fs.target" ];
+      unitConfig.RequiresMountsFor = lib.mkIf mirrorPolicy efiSysMountPoints;
 
       serviceConfig.ExecStart = [
         "" # unset previous value
