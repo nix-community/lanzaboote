@@ -46,6 +46,53 @@ fn keep_only_configured_number_of_generations() -> Result<()> {
 }
 
 #[test]
+fn revoke_excluded_measurements_even_when_gc_is_disabled() -> Result<()> {
+    let esp = tempdir()?;
+    let tmpdir = tempdir()?;
+    let profiles = tempdir()?;
+    let generations = [
+        common::setup_generation_link(tmpdir.path(), profiles.path(), 1)?,
+        common::setup_generation_link(tmpdir.path(), profiles.path(), 2)?,
+    ];
+    let pcrlock = tempdir()?;
+    let variants = pcrlock.path().join("635-lanzaboote.pcrlock.d");
+    let mut installer = common::Lanzaboote::new();
+    installer.arg("--pcrlock-directory").arg(pcrlock.path());
+    let initial = installer.install(esp.path(), &generations)?;
+    assert!(initial.status.success());
+    for version in [1, 2] {
+        assert!(variants.join(format!("{version}-rescue.pcrlock")).is_file());
+    }
+
+    // Break the older generation so ordinary GC cannot hide missing revocation.
+    fs::remove_file(generations[0].join("boot.json"))?;
+
+    // Add a second specialisation now so a cached measurement cannot satisfy the check.
+    let bootspec = generations[1].join("boot.json");
+    let mut spec: serde_json::Value = serde_json::from_slice(&fs::read(&bootspec)?)?;
+    let specialisations = &mut spec["org.nixos.specialisation.v1"];
+    specialisations["other-rescue"] = specialisations["rescue"].clone();
+    fs::write(bootspec, serde_json::to_vec(&spec)?)?;
+
+    installer.arg("--pcrlock-exclude-specialisation=rescue");
+    let update = installer.install(esp.path(), &generations)?;
+    assert!(update.status.success());
+    for version in [1, 2] {
+        assert!(!variants.join(format!("{version}-rescue.pcrlock")).exists());
+        assert!(variants.join(format!("{version}.pcrlock")).is_file());
+    }
+    assert!(variants.join("2-other-rescue.pcrlock").is_file());
+
+    // A directory in place of a file makes removal fail even when run as root.
+    fs::create_dir(variants.join("1-off-line.pcrlock"))?;
+    installer.arg("--pcrlock-exclude-specialisation=off-line");
+    let output = installer.install(esp.path(), &generations)?;
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("1-off-line.pcrlock"));
+    Ok(())
+}
+
+#[test]
 fn delete_garbage_kernel() -> Result<()> {
     let esp_mountpoint = tempdir()?;
     let tmpdir = tempdir()?;

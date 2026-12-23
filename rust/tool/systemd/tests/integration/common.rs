@@ -1,4 +1,4 @@
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::Write;
 use std::os::unix::prelude::{MetadataExt, OsStrExt};
@@ -165,6 +165,7 @@ fn random_string(length: usize) -> String {
 pub struct Lanzaboote {
     config_limit: u64,
     protected_system: Option<PathBuf>,
+    extra_args: Vec<OsString>,
 }
 
 impl Lanzaboote {
@@ -172,6 +173,7 @@ impl Lanzaboote {
         Self {
             config_limit: 0,
             protected_system: None,
+            extra_args: Vec::new(),
         }
     }
 
@@ -182,6 +184,11 @@ impl Lanzaboote {
 
     pub fn protected_system(&mut self, booted_system: PathBuf) -> &mut Self {
         self.protected_system = Some(booted_system);
+        self
+    }
+
+    pub fn arg(&mut self, arg: impl Into<OsString>) -> &mut Self {
+        self.extra_args.push(arg.into());
         self
     }
 
@@ -206,7 +213,10 @@ impl Lanzaboote {
 
         let mut cmd = Command::new(cargo_bin!("lzbt-systemd"));
 
+        // Make systemd-pcrlock available just as the install hook does.
+        let path = std::env::var("PATH")?;
         cmd.env("LANZABOOTE_STUB", test_systemd_stub)
+            .env("PATH", format!("{test_systemd}/lib/systemd:{path}"))
             .arg("-vv")
             .arg("install")
             .arg("--system")
@@ -220,7 +230,8 @@ impl Lanzaboote {
             .arg("--private-key")
             .arg("tests/fixtures/uefi-keys/db.key")
             .arg("--configuration-limit")
-            .arg(self.config_limit.to_string());
+            .arg(self.config_limit.to_string())
+            .args(&self.extra_args);
 
         if let Some(ref protected_system) = self.protected_system {
             cmd.arg("--protected-system").arg(protected_system);

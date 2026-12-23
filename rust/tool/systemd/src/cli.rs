@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
 use crate::install;
+use crate::pcrlock::PcrlockPaths;
 use lanzaboote_tool::{
     architecture::Architecture,
     signature::{EmptyKeyPair, LocalKeyPair},
@@ -68,6 +69,10 @@ struct InstallCommand {
     #[arg(long)]
     pcrlock_directory: Option<PathBuf>,
 
+    /// Install this specialisation without including it in the PCR 4 policy. Repeatable.
+    #[arg(long, requires = "pcrlock_directory")]
+    pcrlock_exclude_specialisation: Vec<String>,
+
     #[arg(long)]
     protected_system: Option<PathBuf>,
 
@@ -117,7 +122,8 @@ fn install(args: InstallCommand) -> Result<()> {
         args.systemd_boot_loader_config,
         args.configuration_limit,
         args.bootcounting_initial_tries,
-        args.pcrlock_directory,
+        args.pcrlock_directory
+            .map(|dir| PcrlockPaths::new(dir, args.pcrlock_exclude_specialisation)),
         args.protected_system,
         args.esp,
         args.generations,

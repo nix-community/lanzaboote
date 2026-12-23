@@ -32,7 +32,7 @@ pub struct InstallerBuilder {
     systemd_boot_loader_config: PathBuf,
     configuration_limit: usize,
     bootcounting_initial_tries: u32,
-    pcrlock_directory: Option<PathBuf>,
+    pcrlock_paths: Option<PcrlockPaths>,
     protected_system: Option<PathBuf>,
     esp: PathBuf,
     generation_links: Vec<PathBuf>,
@@ -47,7 +47,7 @@ impl InstallerBuilder {
         systemd_boot_loader_config: PathBuf,
         configuration_limit: usize,
         bootcounting_initial_tries: u32,
-        pcrlock_directory: Option<PathBuf>,
+        pcrlock_paths: Option<PcrlockPaths>,
         protected_system: Option<PathBuf>,
         esp: PathBuf,
         generation_links: Vec<PathBuf>,
@@ -59,7 +59,7 @@ impl InstallerBuilder {
             systemd_boot_loader_config,
             configuration_limit,
             bootcounting_initial_tries,
-            pcrlock_directory,
+            pcrlock_paths,
             protected_system,
             esp,
             generation_links,
@@ -71,8 +71,7 @@ impl InstallerBuilder {
         let esp_paths = SystemdEspPaths::new(self.esp, self.arch);
         gc_roots.extend(esp_paths.iter());
 
-        let pcrlock_paths = self.pcrlock_directory.map(PcrlockPaths::new);
-        if let Some(pcrlock_paths) = &pcrlock_paths {
+        if let Some(pcrlock_paths) = &self.pcrlock_paths {
             gc_roots.extend(pcrlock_paths.iter());
         };
 
@@ -85,7 +84,7 @@ impl InstallerBuilder {
             signer,
             configuration_limit: self.configuration_limit,
             bootcounting_initial_tries: self.bootcounting_initial_tries,
-            pcrlock_paths,
+            pcrlock_paths: self.pcrlock_paths,
             protected_system: self.protected_system,
             esp_paths,
             generation_links: self.generation_links,
@@ -156,6 +155,10 @@ impl<S: Signer> Installer<S> {
         self.install_generations_from_links(links.iter())?;
 
         self.install_systemd_boot()?;
+
+        if let Some(paths) = &self.pcrlock_paths {
+            paths.remove_excluded()?;
+        }
 
         if self.broken_gens.is_empty() {
             log::info!("Collecting garbage...");
@@ -257,8 +260,13 @@ impl<S: Signer> Installer<S> {
     fn install_generation(&mut self, generation: &Generation) -> Result<()> {
         log::debug!("Installing generation {}", generation.version_tag());
 
+        let measurement = self
+            .pcrlock_paths
+            .as_ref()
+            .and_then(|paths| paths.lanzaboote_measurement(generation));
+
         // If the generation is already properly installed, don't overwrite it.
-        if self.register_installed_generation(generation)? {
+        if self.register_installed_generation(generation, measurement.as_ref())? {
             return Ok(());
         }
 
@@ -337,9 +345,7 @@ impl<S: Signer> Installer<S> {
             .write_secure_file(image.as_slice())
             .context("Failed to write image to tmp path")?;
 
-        if let Some(pcrlock_paths) = &self.pcrlock_paths {
-            let lanzaboote_image_pcrlock =
-                pcrlock_paths.lanzaboote_measurement(generation.version_tag());
+        if let Some(lanzaboote_image_pcrlock) = measurement {
             lock_pe(&lanzaboote_image_path, &lanzaboote_image_pcrlock)
                 .context("Failed to lock Lanzaboote image with systemd-pcrlock")?;
             self.gc_roots.extend([&lanzaboote_image_pcrlock]);
@@ -360,7 +366,11 @@ impl<S: Signer> Installer<S> {
     ///
     /// The bool indicates whether the generation was properly installed,
     /// if this function returns Ok(false) the generation should be (re-)installed.
-    fn register_installed_generation(&mut self, generation: &Generation) -> Result<bool> {
+    fn register_installed_generation(
+        &mut self,
+        generation: &Generation,
+        measurement: Option<&PathBuf>,
+    ) -> Result<bool> {
         // A boot loader entry file name may contain a plus (+) followed by a number.
         // This may optionally be followed by a minus (-) followed by a second number.
         // The dot (.) and file name suffix (conf or efi) must immediately follow.
@@ -384,11 +394,9 @@ impl<S: Signer> Installer<S> {
             return Ok(false);
         }
 
-        if let Some(pcrlock_paths) = &self.pcrlock_paths {
-            let lanzaboote_image_pcrlock =
-                pcrlock_paths.lanzaboote_measurement(generation.version_tag());
-            if lanzaboote_image_pcrlock.exists() {
-                self.gc_roots.extend([&lanzaboote_image_pcrlock]);
+        if let Some(path) = measurement {
+            if path.exists() {
+                self.gc_roots.extend([path]);
             } else {
                 return Ok(false);
             }
