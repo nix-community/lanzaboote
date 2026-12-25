@@ -93,72 +93,22 @@ let
 
   mirrorPolicy = cfg.measuredBoot.enable && cfg.extraEfiSysMountPoints != [ ];
 
-  # Check before installing any generation or changing the policy in the TPM.
-  checkEsps = lib.optionalString mirrorPolicy ''
-    for esp in ${lib.escapeShellArgs efiSysMountPoints}; do
-      if ! ${pkgs.util-linux}/bin/mountpoint -q -- "$esp"; then
-        echo "Expected a mounted ESP at $esp" >&2
-        exit 1
-      fi
-    done
-    boot=$(${config.systemd.package}/bin/bootctl --print-boot-path)
-    if [[ ! "$boot" -ef ${lib.escapeShellArg espMountPoint} ]]; then
-      echo "Expected systemd to write the boot policy to the primary ESP" >&2
-      exit 1
-    fi
-  '';
-
-  makePolicyCommand = if mirrorPolicy then toString makePolicyAndMirror else makePolicy;
-
-  # systemd-pcrlock writes to a single boot partition and may skip an
-  # unchanged policy. Always check the credential, even on a no-op rebuild.
-  makePolicyAndMirror = pkgs.writeShellScript "lzbt-make-policy" ''
-    set -euo pipefail
-    export PATH=${
-      lib.makeBinPath [
-        pkgs.coreutils
-        pkgs.diffutils
-        config.systemd.package
+  mirrorCommand =
+    args:
+    lib.escapeShellArgs (
+      [
+        "${lib.getExe cfg.package}"
+        "mirror-pcrlock"
       ]
-    }
-    ${checkEsps}
-    ${makePolicy}
-
-    # Other installations can share the ESP. Only copy our current policy.
-    credential=
-    for file in "$boot"/loader/credentials/pcrlock.*.cred; do
-      [[ -f "$file" ]] || continue
-      name=''${file##*/}
-      name=''${name%.cred}
-      if systemd-creds decrypt --allow-null --name="''${name,,}" --newline=yes "$file" - |
-          cmp -s - ${lib.escapeShellArg (toString cfg.measuredBoot.pcrlockPolicy)}; then
-        if [[ -n "$credential" ]]; then
-          echo "Multiple boot credentials match the current pcrlock policy" >&2
-          exit 1
-        fi
-        credential=$file
-      fi
-    done
-    if [[ -z "$credential" ]]; then
-      echo "No boot credential matches the current pcrlock policy" >&2
-      exit 1
-    fi
-
-    extraEsps=(${lib.escapeShellArgs cfg.extraEfiSysMountPoints})
-    for esp in "''${extraEsps[@]}"; do
-      dir="$esp/loader/credentials"
-      dest="$dir/''${credential##*/}"
-      cmp -s "$credential" "$dest" && continue
-      mkdir -p "$dir"
-      tmp=$(mktemp "$dir/.pcrlock.XXXXXXXX")
-      trap 'rm -f "$tmp"' EXIT
-      cp "$credential" "$tmp"
-      cmp "$credential" "$tmp"
-      mv -fT "$tmp" "$dest"
-      trap - EXIT
-      sync -f "$dir"
-    done
-  '';
+      ++ args
+      ++ efiSysMountPoints
+    );
+  checkEsps = lib.optionalString mirrorPolicy (mirrorCommand [ "--check-only" ]);
+  policyCommands =
+    lib.optional mirrorPolicy checkEsps
+    ++ [ makePolicy ]
+    ++ lib.optional mirrorPolicy (mirrorCommand [ "--policy=${cfg.measuredBoot.pcrlockPolicy}" ]);
+  makePolicyCommand = lib.concatStringsSep "\n" policyCommands;
 
   makePolicy = lib.escapeShellArgs (
     [
@@ -620,10 +570,7 @@ in
       after = [ "local-fs.target" ];
       unitConfig.RequiresMountsFor = lib.mkIf mirrorPolicy efiSysMountPoints;
 
-      serviceConfig.ExecStart = [
-        "" # unset previous value
-        makePolicyCommand
-      ];
+      serviceConfig.ExecStart = [ "" ] ++ policyCommands;
     };
     systemd.targets.sysinit = lib.mkIf cfg.measuredBoot.enable {
       wants =
