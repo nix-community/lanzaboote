@@ -12,6 +12,9 @@
 - The Measured Boot integration now supports locking against PCR4 throughout
   consecutive bootloader updates without rebooting, improving the handling
   added in `1.2.0`.
+- With Measured Boot, Lanzaboote now copies the pcrlock boot credential to
+  each extra ESP. All configured ESPs must be mounted and systemd must use
+  the primary ESP as its boot partition.
 
 ## 1.2.0
 

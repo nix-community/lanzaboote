@@ -3,6 +3,7 @@
   buildRustApp,
   makeBinaryWrapper,
   sbsigntool,
+  util-linux,
   systemd,
   stub,
 }:
@@ -32,6 +33,8 @@ buildRustApp {
       let
         path = lib.makeBinPath [
           sbsigntool
+          systemd
+          util-linux
         ];
       in
       ''

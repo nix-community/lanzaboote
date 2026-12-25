@@ -53,6 +53,7 @@ let
     pkgs.writeShellScriptBin "lzbt" (
       ''
         set -e
+        ${checkEsps}
         ${lib.concatStringsSep "\n" (map mkInstallCommand efiSysMountPoints)}
       ''
       + lib.optionalString cfg.measuredBoot.enable policyCommand
@@ -90,7 +91,26 @@ let
     )}
   '';
 
-  makePolicyCommand = lib.escapeShellArgs (
+  mirrorPolicy = cfg.measuredBoot.enable && cfg.extraEfiSysMountPoints != [ ];
+
+  mirrorCommand =
+    args:
+    lib.escapeShellArgs (
+      [
+        "${lib.getExe cfg.package}"
+        "mirror-pcrlock"
+      ]
+      ++ args
+      ++ efiSysMountPoints
+    );
+  checkEsps = lib.optionalString mirrorPolicy (mirrorCommand [ "--check-only" ]);
+  policyCommands =
+    lib.optional mirrorPolicy checkEsps
+    ++ [ makePolicy ]
+    ++ lib.optional mirrorPolicy (mirrorCommand [ "--policy=${cfg.measuredBoot.pcrlockPolicy}" ]);
+  makePolicyCommand = lib.concatStringsSep "\n" policyCommands;
+
+  makePolicy = lib.escapeShellArgs (
     [
       "${config.systemd.package}/lib/systemd/systemd-pcrlock"
       "make-policy"
@@ -273,6 +293,12 @@ in
       type = lib.types.listOf lib.types.str;
       description = ''
         List of EFI system partition mount points to install the bootloader to (additionally to boot.loader.efi.efiSysMountPoint).
+
+        With Measured Boot, mount all ESPs and make sure systemd uses the
+        primary ESP as its boot partition. The install hook and boot service
+        copy the current pcrlock credential from there to each extra ESP.
+        If a copy fails, fix the mount or free up space and rerun the hook
+        before rebooting. A missing primary credential requires recovery.
       '';
       default = [ ];
     };
@@ -542,11 +568,9 @@ in
       # Otherwise, systemd-pcrlock will not be able to write the boot loader
       # credential to the ESP if you're not using an automounted ESP.
       after = [ "local-fs.target" ];
+      unitConfig.RequiresMountsFor = lib.mkIf mirrorPolicy efiSysMountPoints;
 
-      serviceConfig.ExecStart = [
-        "" # unset previous value
-        makePolicyCommand
-      ];
+      serviceConfig.ExecStart = [ "" ] ++ policyCommands;
     };
     systemd.targets.sysinit = lib.mkIf cfg.measuredBoot.enable {
       wants =
