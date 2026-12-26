@@ -7,7 +7,7 @@ in
   name = "lanzaboote";
 
   nodes.machine =
-    { pkgs, ... }:
+    { config, pkgs, ... }:
     {
       imports = [ ./common/lanzaboote.nix ];
 
@@ -22,6 +22,19 @@ in
         autoEnrollKeys = {
           enable = true;
         };
+        extraEfiSysMountPoints = [ "/boot2" ];
+      };
+
+      image.repart.partitions."esp2".repartConfig = {
+        Type = "linux-generic";
+        Format = "vfat";
+        Label = "esp2";
+        SizeMinBytes = config.image.repart.partitions."esp".repartConfig.SizeMinBytes;
+      };
+      fileSystems."/boot2" = {
+        device = "/dev/disk/by-partlabel/esp2";
+        fsType = "vfat";
+        options = [ "umask=077" ];
       };
 
       virtualisation.tpm.enable = true;
@@ -55,7 +68,9 @@ in
 
       with subtest("Auth variables are written to ESP"):
         machine.wait_for_unit("${prepareAutoEnrollUnit}")
-        print(machine.succeed("ls /boot/loader/keys/auto"))
+        for esp in ["/boot", "/boot2"]:
+          for name in ["PK", "KEK", "db"]:
+            machine.succeed(f"test -s {esp}/loader/keys/auto/{name}.auth")
 
       with subtest("Files on ESP are signed with auto generated keys from pkiBundle"):
         verify_output = machine.succeed("sbctl verify")
@@ -78,5 +93,11 @@ in
         prepare_systemctl_output = machine.fail("systemctl status ${prepareAutoEnrollUnit}")
         print(prepare_systemctl_output)
         t.assertIn("Condition: start condition unmet", prepare_systemctl_output)
+
+      with subtest("Auth variables are restored on an ESP that is missing them"):
+        machine.succeed("rm -r /boot2/loader/keys")
+        machine.succeed("systemctl start ${prepareAutoEnrollUnit}")
+        for name in ["PK", "KEK", "db"]:
+          machine.succeed(f"test -s /boot2/loader/keys/auto/{name}.auth")
     '';
 }

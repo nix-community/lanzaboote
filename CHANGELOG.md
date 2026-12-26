@@ -13,6 +13,11 @@
   consecutive bootloader updates without rebooting, improving the handling
   added in `1.2.0`.
 
+### Fixed
+
+- `boot.lanzaboote.autoEnrollKeys` now also places the keys on the ESPs in
+  `boot.lanzaboote.extraEfiSysMountPoints`, including ESPs that are added later.
+
 ## 1.2.0
 
 ### Changed
