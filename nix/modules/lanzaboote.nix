@@ -581,7 +581,7 @@ in
     };
 
     # Generate the EFI Authenticated Variables from the keys using sbctl, place
-    # them on the ESP, and re-sign all artifacts on the ESP with Lanzaboote.
+    # them on all ESPs, and re-sign all artifacts there with Lanzaboote.
     # The actual enrollment of the keys into the firmware is done on the next
     # boot via systemd-boot.
     systemd.services.prepare-sb-auto-enroll = lib.mkIf cfg.autoEnrollKeys.enable {
@@ -589,11 +589,14 @@ in
       after = [ "generate-sb-keys.service" ];
 
       unitConfig = {
-        ConditionPathExists = [
-          "!${espMountPoint}/loader/keys/auto/PK.auth"
-          "!${espMountPoint}/loader/keys/auto/KEK.auth"
-          "!${espMountPoint}/loader/keys/auto/db.auth"
-        ];
+        # Run if any ESP is missing any of the files ("|" makes the conditions
+        # alternatives), so that an ESP that is added later also gets them.
+        ConditionPathExists = lib.concatMap (esp: [
+          "|!${esp}/loader/keys/auto/PK.auth"
+          "|!${esp}/loader/keys/auto/KEK.auth"
+          "|!${esp}/loader/keys/auto/db.auth"
+        ]) efiSysMountPoints;
+        RequiresMountsFor = efiSysMountPoints;
         SuccessAction = lib.mkIf cfg.autoEnrollKeys.autoReboot "reboot";
       };
 
@@ -620,8 +623,10 @@ in
         ''
           ${pkgs.sbctl}/bin/sbctl enroll-keys ${sbctlArgs}
 
-          mkdir -p ${espMountPoint}/loader/keys/auto
-          install {PK,KEK,db}.auth ${espMountPoint}/loader/keys/auto/
+          ${lib.concatMapStringsSep "\n" (esp: ''
+            mkdir -p ${esp}/loader/keys/auto
+            install {PK,KEK,db}.auth ${esp}/loader/keys/auto/
+          '') efiSysMountPoints}
 
           # Re-sign all the artifacts on the ESP after the new keys have been
           # auto enrolled.
