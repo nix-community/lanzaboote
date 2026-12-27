@@ -24,6 +24,11 @@
   Because of an implementational limitation in systemd-pcrlock[1], this change
   reduces the maximum number of NixOS generations one can use with this
   Measured Boot integration from `8` to `4`.
+- Starting with systemd v263, the restriction on the configurationLimit when
+  using Measured Boot is removed. When your systemd is running at least systemd
+  v263, you can have as many generations as fit on your ESP and your TPM.
+  The limit in the TPM is now in the tens of thousands so most likely your ESP
+  will be the limiting factor.
 
 [1]: https://github.com/systemd/systemd/issues/41526
 

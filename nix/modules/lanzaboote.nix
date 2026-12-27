@@ -470,9 +470,12 @@ in
         message = "Select PCRs in `boot.lanzaboote.measuredBoot.pcrs` or set `boot.lanzaboote.measuredBoot.strict = false;`.";
       }
       {
-        assertion = cfg.measuredBoot.enable -> (configurationLimit > 0 && configurationLimit <= 4);
+        assertion =
+          (lib.versionOlder config.systemd.package.version "263") && cfg.measuredBoot.enable
+          -> (configurationLimit > 0 && configurationLimit <= 4);
         message = ''
-          If Measured Boot is enabled, you cannot store more than 4 generations on the ESP.
+          If you're running an old version of systemd and Measured Boot is enabled,
+            you cannot store more than 4 generations on the ESP.
 
             This is a strict limit introduced and enforced by systemd-pcrlock.
 

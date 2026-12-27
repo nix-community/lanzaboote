@@ -27,11 +27,13 @@ systemd-pcrlock.
 ## Enable Measured Boot in Your Config
 
 > [!NOTE]
-> If you enable Measured Boot, the maximum allowed `configurationLimit` is 4.
-> This limit is enforced by `systemd-pcrlock` [which currently won't create a
-> policy for more than 8
-> variants per PCR](https://github.com/systemd/systemd/issues/41526).
-> (PCR 4 variants ≙ 2 boot loader variants x 4 system generation variants)
+> If you're running a systemd version older than 263 and enable Measured Boot,
+> the maximum allowed `configurationLimit` is 4. This limit is enforced by
+> `systemd-pcrlock` [which currently won't create a policy for more than 8
+> variants per PCR](https://github.com/systemd/systemd/issues/41526). (PCR 4
+> variants ≙ 2 boot loader variants x 4 system generation variants).
+> Starting from systemd v263, this restriction is dropped.
+
 
 ```nix
 boot.lanzaboote = {
