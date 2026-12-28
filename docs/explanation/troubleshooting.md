@@ -107,3 +107,24 @@ systemd-cryptenroll \
   --wipe-slot=tpm2 \
   /dev/sdX
 ```
+
+### Issues with PCR 7 Ordering
+
+If your system is using a fTPM, a [bug in
+systemd](https://github.com/systemd/systemd/issues/40381) may prevent PCR 7
+from being predicted correctly.
+
+```console
+$ sudo /run/current-system/systemd/lib/systemd/systemd-pcrlock cel 2>/dev/null | jq -r '.[] | select(.pcr == 7) | .content.event_type'
+EV_EFI_VARIABLE_DRIVER_CONFIG
+EV_EFI_VARIABLE_DRIVER_CONFIG
+EV_EFI_VARIABLE_DRIVER_CONFIG
+EV_EFI_VARIABLE_DRIVER_CONFIG
+EV_EFI_VARIABLE_DRIVER_CONFIG
+EV_EFI_VARIABLE_AUTHORITY
+EV_SEPARATOR
+EV_EFI_VARIABLE_AUTHORITY
+```
+
+If there is a `EV_EFI_VARIABLE_AUTHORITY` before the `EV_SEPARATOR`,
+you will not be able to use PCR 7 for measured boot.
