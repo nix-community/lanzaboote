@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
-use crate::install;
+use crate::{install, pcrlock};
 use lanzaboote_tool::{
     architecture::Architecture,
     signature::{EmptyKeyPair, LocalKeyPair},
@@ -29,6 +29,23 @@ pub struct Cli {
 #[derive(Subcommand)]
 enum Commands {
     Install(InstallCommand),
+    /// Check ESPs before updating the policy, or mirror its boot credential afterwards.
+    MirrorPcrlock {
+        /// Check the mounts and boot partition without copying anything.
+        #[arg(long, conflicts_with = "policy")]
+        check_only: bool,
+
+        /// Local policy written by systemd-pcrlock.
+        #[arg(long, required_unless_present = "check_only")]
+        policy: Option<PathBuf>,
+
+        /// Primary ESP used by systemd-pcrlock.
+        primary: PathBuf,
+
+        /// Additional ESPs to update.
+        #[arg(required = true)]
+        extra: Vec<PathBuf>,
+    },
 }
 
 #[derive(Parser)]
@@ -99,6 +116,18 @@ impl Commands {
     pub fn call(self) -> Result<()> {
         match self {
             Commands::Install(args) => install(args),
+            Commands::MirrorPcrlock {
+                primary,
+                extra,
+                policy,
+                ..
+            } => {
+                pcrlock::check_esps(&primary, &extra)?;
+                if let Some(policy) = policy {
+                    pcrlock::mirror_policy(&primary, &extra, &policy)?;
+                }
+                Ok(())
+            }
         }
     }
 }
