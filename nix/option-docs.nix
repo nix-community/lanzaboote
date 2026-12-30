@@ -21,7 +21,8 @@ let
     ];
   };
   optionsDoc = pkgs.nixosOptionsDoc {
-    inherit (eval) options;
+    # NixOS documents the specialisation option that we extend.
+    options.boot.lanzaboote = eval.options.boot.lanzaboote;
   };
 in
 optionsDoc.optionsCommonMark

@@ -1,25 +1,29 @@
 use std::{
+    fs,
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
 use anyhow::{Context, Result, bail};
+use lanzaboote_tool::generation::Generation;
 
 pub struct PcrlockPaths {
     /// The directory containing the Lanzaboote `.pclock` config files for systemd-pcrlock.
     pcrlock: PathBuf,
     lanzaboote: PathBuf,
     bootloader: PathBuf,
+    excluded_specialisations: Vec<String>,
 }
 
 impl PcrlockPaths {
-    pub fn new(pcrlock: impl AsRef<Path>) -> Self {
+    pub fn new(pcrlock: impl AsRef<Path>, excluded_specialisations: Vec<String>) -> Self {
         let pcrlock = pcrlock.as_ref().to_path_buf();
         Self {
             pcrlock: pcrlock.clone(),
             lanzaboote: pcrlock.join("635-lanzaboote.pcrlock.d"),
             bootloader: pcrlock.join("630-bootloader.pcrlock.d"),
+            excluded_specialisations,
         }
     }
 
@@ -36,9 +40,40 @@ impl PcrlockPaths {
         self.bootloader.join(format!("{}.pcrlock", name.as_ref()))
     }
 
-    /// Return the path to a pcrlock measurement file inside the pcrlock directory for Lanzaboote.
-    pub fn lanzaboote_measurement(&self, name: impl AsRef<str>) -> PathBuf {
-        self.lanzaboote.join(format!("{}.pcrlock", name.as_ref()))
+    fn excluded(&self, name: &str) -> bool {
+        self.excluded_specialisations.iter().any(|s| s == name)
+    }
+
+    pub fn lanzaboote_measurement(&self, generation: &Generation) -> Option<PathBuf> {
+        if let Some(name) = &generation.specialisation_name
+            && self.excluded(&name.0)
+        {
+            return None;
+        }
+        let tag = generation.version_tag();
+        Some(self.lanzaboote.join(format!("{tag}.pcrlock")))
+    }
+
+    /// Previously allowed variants must disappear even when a broken generation
+    /// prevents garbage collection.
+    pub fn remove_excluded(&self) -> Result<()> {
+        if self.excluded_specialisations.is_empty() || !self.lanzaboote.try_exists()? {
+            return Ok(());
+        }
+        for entry in fs::read_dir(&self.lanzaboote)? {
+            let entry = entry?;
+            // Generation::version_tag is <number>[-<specialisation>]. Names can contain hyphens.
+            if let Some(file) = entry.file_name().to_str()
+                && let Some(tag) = file.strip_suffix(".pcrlock")
+                && let Some((version, name)) = tag.split_once('-')
+                && version.parse::<u64>().is_ok()
+                && self.excluded(name)
+            {
+                fs::remove_file(entry.path())
+                    .with_context(|| format!("Failed to remove excluded measurement {file}"))?;
+            }
+        }
+        Ok(())
     }
 
     /// Return all pcrlock paths.

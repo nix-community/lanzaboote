@@ -20,6 +20,7 @@ in
   hash-mismatch-kernel = runTest ./lanzaboote/hash-mismatch-kernel.nix;
   hash-mismatch-kernel-sb = runTest ./lanzaboote/hash-mismatch-kernel-sb.nix;
   specialisation = runTest ./lanzaboote/specialisation.nix;
+  excluded-specialisations = runTest ./lanzaboote/excluded-specialisations.nix;
   systemd-boot-loader-config = runTest ./lanzaboote/systemd-boot-loader-config.nix;
   export-efivars = runTest ./lanzaboote/export-efivars.nix;
   export-efivars-tpm = runTest ./lanzaboote/export-efivars-tpm.nix;

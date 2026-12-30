@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- `boot.lanzaboote.measuredBoot.excludedSpecialisations` lets you keep a
+  specialisation bootable under Secure Boot without granting it TPM unlock.
+
 ### Changed
 
 - Measured Boot now requires every selected PCR in the policy by default.
